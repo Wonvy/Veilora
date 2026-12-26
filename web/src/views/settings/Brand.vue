@@ -20,4 +20,4 @@ const reset = () => run(async () => { await api('DELETE', '/api/branding/logo');
     <div class="field"><span>{{ t('brand.color') }}</span><div class="row"><button v-for="c in PRESETS" :key="c" type="button" class="swatch" :class="{ on: f.color === c }" :style="{ background: c }" :aria-label="c" @click="f.color = c" /><input v-model="f.color" type="color" :aria-label="t('brand.color')" class="pick" /></div></div>
     <div><button class="btn main" :disabled="busy">{{ t('save') }}</button></div></form>
 </template>
-<style scoped>.logo { width: 96px; height: 96px; object-fit: contain; border: 1px solid var(--line); border-radius: 12px; padding: 8px; } .sr { position: absolute; width: 1px; height: 1px; opacity: 0; } .row > .stack { flex: 1; min-width: 200px; } .pick { width: 44px; height: 32px; padding: 0; border: 0; background: none; }</style>
+<style scoped>.logo { width: 96px; height: 96px; object-fit: contain; border-radius: 12px; } .sr { position: absolute; width: 1px; height: 1px; opacity: 0; } .row > .stack { flex: 1; min-width: 200px; } .pick { width: 44px; height: 32px; padding: 0; border: 0; background: none; }</style>

@@ -34,7 +34,7 @@ async function go() {
   </main>
 </template>
 <style scoped>
-.login { min-height: 100dvh; display: grid; place-items: center; padding: 20px; background: linear-gradient(var(--accent-soft), var(--bg) 60%); }
+.login { min-height: 100dvh; display: grid; place-items: center; padding: 20px; }
 form { width: min(380px, 100%); padding: 30px 26px 20px; display: grid; gap: 14px; }
 .head { text-align: center; display: grid; justify-items: center; gap: 8px; margin-bottom: 8px; }
 .head img { height: 72px; max-width: 220px; object-fit: contain; }

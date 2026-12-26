@@ -41,9 +41,9 @@ const filtered = computed(() => ['q', 'type', 'state', 'from', 'low'].some(val))
 </template>
 <style scoped>
 .total { font-weight: 400; font-size: 16px; } .filters select, .filters input[type=date] { width: auto; } .filters .check { align-items: center; } .filters .check input { margin: 0; } .pager { justify-content: center; }
-.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: 14px; }
-.card { display: flex; flex-direction: column; height: 100%; overflow: hidden; color: inherit; } .card:hover { text-decoration: none; border-color: var(--accent); }
-.card img, .none { width: 100%; aspect-ratio: 4 / 5; object-fit: cover; background: var(--sunken); } .none { display: grid; place-items: center; color: var(--muted); }
-.info { display: grid; gap: 2px; padding: 10px 12px 12px; overflow-wrap: anywhere; } .tags { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 2px; }
-@media (max-width: 760px) { .cards { grid-template-columns: 1fr 1fr; gap: 10px; } .span { width: 100%; flex-wrap: nowrap; } .span .input { min-width: 0; flex: 1; padding: 7px; } .filters select { width: calc(50% - 5px); } }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: 24px; }
+.card { display: flex; flex-direction: column; color: inherit; } .card:hover { text-decoration: none; } .card:hover b { text-decoration: underline; }
+.card img, .none { width: 100%; aspect-ratio: 4 / 5; object-fit: cover; border-radius: 8px; background: var(--sunken); } .none { display: grid; place-items: center; color: var(--muted); }
+.info { display: grid; gap: 2px; padding: 10px 0 12px; overflow-wrap: anywhere; } .tags { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 2px; }
+@media (max-width: 760px) { .cards { grid-template-columns: 1fr 1fr; gap: 10px; } .span { width: 100%; flex-wrap: nowrap; } .span .input { min-width: 0; flex: 1; padding: 7px; } .filters select { width: calc(50% - 11px); } }
 </style>

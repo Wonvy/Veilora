@@ -30,17 +30,18 @@ const tab = computed(() => (chosen.value ? String(route.params.tab) : 'me'))
   </div>
 </template>
 <style scoped>
-.cols { display: grid; grid-template-columns: 210px minmax(0, 720px); gap: 22px; align-items: start; }
-.menu { overflow: hidden; }
-.menu .on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.cols { display: grid; grid-template-columns: 210px minmax(0, 640px); gap: 40px; align-items: start; }
+.menu .item { color: var(--muted); }
+.menu .item:hover { color: var(--ink); background: none; }
+.menu .on { color: var(--accent); font-weight: 600; }
 .menu svg, .back, .help { display: none; }
-.ver { padding: 10px 16px; }
+.ver { padding: 10px 0; }
 .h { font-size: 18px; }
 @media (max-width: 760px) {
   .cols { grid-template-columns: minmax(0, 1fr); }
   .menu svg { display: block; color: var(--muted); } .help { display: flex; }
   .menu .item { min-height: 50px; }
-  .menu .on { background: none; color: inherit; font-weight: 400; }
+  .menu .item, .menu .on { color: var(--ink); font-weight: 400; }
   .content { display: none; }
   .chosen .menu, .chosen .t { display: none; } .chosen .content { display: grid; } .chosen .back { display: inline-flex; align-items: center; gap: 4px; min-height: 40px; }
 }

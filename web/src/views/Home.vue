@@ -41,6 +41,6 @@ const add = inject<() => void>('add')!
   </div>
 </template>
 <style scoped>
-.cols { display: grid; grid-template-columns: 3fr 2fr; gap: 18px; align-items: start; }
+.cols { display: grid; grid-template-columns: 3fr 2fr; gap: 40px 64px; align-items: start; }
 @media (max-width: 900px) { .cols { grid-template-columns: minmax(0, 1fr); } }
 </style>

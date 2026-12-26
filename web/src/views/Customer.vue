@@ -94,15 +94,15 @@ async function restore() { if (await run(() => post(`${url}/restore`), t('saved'
 </template>
 <style scoped>
 .head { gap: 6px; }
-.cols { display: grid; grid-template-columns: 3fr 2fr; gap: 18px; align-items: start; }
+.cols { display: grid; grid-template-columns: 3fr 2fr; gap: 40px 64px; align-items: start; }
 .three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 dl { display: grid; grid-template-columns: auto 1fr; gap: 9px 18px; }
 dt { color: var(--muted); }
 dd { text-align: right; overflow-wrap: anywhere; }
 dd .btn { min-height: 0; padding: 0 4px; color: var(--accent); }
 .text { white-space: pre-wrap; overflow-wrap: anywhere; }
-.notes { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 12px; }
-.log { padding: 12px 16px; } .visit { flex-wrap: wrap; }
+.notes { margin-top: 18px; }
+.log { padding: 12px 0; } .visit { flex-wrap: wrap; }
 @media (max-width: 900px) { .cols { grid-template-columns: minmax(0, 1fr); } .cols > :last-child { order: -1; } }
 @media (max-width: 520px) { .three { grid-template-columns: 1fr 1fr; } .three > :last-child { grid-column: 1 / -1; } }
 </style>

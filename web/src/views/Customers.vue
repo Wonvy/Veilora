@@ -57,8 +57,8 @@ const pick = (e: Event) => (e.target as HTMLSelectElement).value
 .total { font-weight: 400; font-size: 16px; }
 .filters { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; }
 .filters select { width: auto; max-width: 170px; }
-.tag { border: 1px solid transparent; border-radius: 8px; padding: 3px; background: none; }
-.tag.on { border-color: var(--ink); }
+.tag { border: 0; border-radius: 8px; padding: 3px; background: none; }
+.tag.on { background: var(--sunken); } .tag.on .chip { color: var(--ink); font-weight: 600; }
 .fold-btn, .phone { display: none; }
 tbody tr { cursor: pointer; }
 tbody tr:hover { background: var(--sunken); }
@@ -70,6 +70,6 @@ td:not(:first-child), th { white-space: nowrap; }
 @media (max-width: 760px) {
   .desk { display: none; } .phone { display: block; } .fold-btn { display: inline-flex; }
   .filters { display: none; } .filters.open { display: flex; }
-  .filters select { width: calc(50% - 5px); max-width: none; }
+  .filters select { width: calc(50% - 11px); max-width: none; }
 }
 </style>

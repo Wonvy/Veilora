@@ -20,7 +20,7 @@ const late = (o: any) => o.status === 'out' && o.return_date < data.value!.today
 <template>
   <div class="page">
     <div class="row between"><h1>{{ t('nav.orders') }} <span v-if="data" class="muted num total">{{ data.total }}</span></h1><div class="row"><RouterLink v-if="isManager()" class="btn" to="/rewards">{{ t('nav.rewards') }}</RouterLink><button class="btn main" @click="newOrder()">{{ t('order.add') }}</button></div></div>
-    <div class="row between bar"><div class="tabs"><button v-for="x in TABS" :key="x.join()" class="btn" :class="{ on: val('status') === x[0] && val('show') === x[1] }" @click="set({ status: x[0], show: x[1] })">{{ tabName(x) }}</button></div>
+    <div class="row between bar"><div class="tabs"><button v-for="x in TABS" :key="x.join()" class="btn tab" :class="{ on: val('status') === x[0] && val('show') === x[1] }" @click="set({ status: x[0], show: x[1] })">{{ tabName(x) }}</button></div>
       <select :value="val('sort')" class="sort" :aria-label="t('sort')" @change="set({ sort: ($event.target as HTMLSelectElement).value })"><option value="">{{ t('sort.newest') }}</option><option value="pickup">{{ t('sort.pickup') }}</option><option value="return">{{ t('sort.return') }}</option></select></div>
     <p v-if="error" class="note bad">{{ error }}</p>
     <ul v-if="data?.items.length" class="panel list"><li v-for="o in data.items" :key="o.id"><RouterLink class="item order" :to="`/orders/${o.id}`">
@@ -33,7 +33,7 @@ const late = (o: any) => o.status === 'out' && o.return_date < data.value!.today
 </template>
 <style scoped>
 .total { font-weight: 400; font-size: 16px; }
-.bar { flex-wrap: nowrap; } .tabs { display: flex; gap: 6px; overflow-x: auto; padding: 2px; min-width: 0; } .tabs .on { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); font-weight: 600; } .sort { width: auto; flex: none; }
+.bar { flex-wrap: nowrap; } .tabs { display: flex; overflow-x: auto; scrollbar-width: none; min-width: 0; } .tabs .btn { flex: none; } .sort { flex: none; }
 .sum { display: grid; justify-items: end; gap: 2px; min-width: 104px; } .when { white-space: nowrap; } .pager { justify-content: center; }
-@media (max-width: 760px) { .bar { flex-wrap: wrap; } .sort { width: 100%; } .order { flex-wrap: wrap; } .order .grow { flex: 1 1 55%; } .when { order: 3; width: 100%; } }
+@media (max-width: 760px) { .bar { flex-wrap: wrap; } .order { flex-wrap: wrap; } .order .grow { flex: 1 1 55%; } .when { order: 3; width: 100%; } }
 </style>

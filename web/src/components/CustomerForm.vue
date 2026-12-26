@@ -64,6 +64,6 @@ async function save(allow = false) {
 </template>
 <style scoped>
 .tags { gap: 6px; }
-.tag { border: 1px solid var(--line); border-radius: 8px; padding: 4px; background: none; min-height: 32px; }
-.tag.on { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); }
+.tag { border: 0; border-radius: 8px; padding: 4px; background: none; min-height: 32px; }
+.tag.on { background: var(--sunken); } .tag.on .chip { color: var(--ink); font-weight: 600; }
 </style>

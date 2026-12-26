@@ -47,7 +47,7 @@ function search() {
       <header class="top" :class="{ plain: !showSearch }">
         <RouterLink to="/" class="mini"><img :src="logoUrl()" :alt="app.branding.name" /></RouterLink>
         <label class="search"><Icon name="search" /><input v-model="q" type="search" :placeholder="hint" :aria-label="hint" autocomplete="off" @input="search" /></label>
-        <button class="btn main" @click="adding = true"><Icon name="plus" /><span class="long">{{ t('customer.add') }}</span></button>
+        <button class="btn" @click="adding = true"><Icon name="plus" /><span class="long">{{ t('customer.add') }}</span></button>
       </header>
       <main><RouterView :key="route.path" /></main>
     </div>
@@ -64,19 +64,19 @@ function search() {
 <style scoped>
 .boot { min-height: 100dvh; display: grid; place-content: center; justify-items: center; gap: 14px; padding: 20px; }
 .shell { display: grid; grid-template-columns: var(--side) minmax(0, 1fr); min-height: 100dvh; }
-aside { position: sticky; top: 0; height: 100dvh; padding: 18px 12px; display: flex; flex-direction: column; gap: 20px; border-right: 1px solid var(--line); background: var(--surface); }
+aside { position: sticky; top: 0; height: 100dvh; padding: 18px 12px; display: flex; flex-direction: column; gap: 20px; }
 .brand { display: flex; align-items: center; gap: 10px; padding: 0 8px; color: var(--ink); font-size: 16px; font-weight: 650; line-height: 1.3; }
 .brand:hover { text-decoration: none; }
 .brand img, .mini img { width: 34px; height: 34px; object-fit: contain; border-radius: 7px; flex: none; display: block; }
 .brand span { min-width: 0; overflow-wrap: anywhere; }
 aside nav { display: grid; gap: 2px; }
 aside nav a { display: flex; align-items: center; gap: 11px; padding: 9px 10px; border-radius: 8px; color: var(--muted); }
-aside nav a:hover { background: var(--sunken); text-decoration: none; }
-aside nav a.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+aside nav a:hover { color: var(--ink); text-decoration: none; }
+aside nav a.on { color: var(--accent); font-weight: 600; }
 .me { margin-top: auto; padding: 0 10px; }
-.top { position: sticky; top: 0; z-index: 5; display: flex; gap: 12px; align-items: center; padding: 12px 24px; background: var(--bg); border-bottom: 1px solid var(--line); justify-content: space-between; }
-.search { flex: 1; max-width: 460px; display: flex; align-items: center; gap: 8px; padding: 0 11px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--muted); }
-.search:focus-within { border-color: var(--accent); }
+.top { position: sticky; top: 0; z-index: 5; display: flex; gap: 12px; align-items: center; padding: 14px 32px; background: var(--bg); justify-content: space-between; }
+.search { flex: 1; max-width: 460px; display: flex; align-items: center; gap: 8px; padding: 0 11px; border-radius: 8px; background: var(--sunken); color: var(--muted); }
+.search:focus-within { box-shadow: 0 0 0 1px var(--accent); }
 .search input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; min-height: 36px; color: var(--ink); }
 .mini, .tabs { display: none; }
 .toasts { position: fixed; inset: auto 0 84px 0; margin: 0 auto; border: 0; background: none; padding: 0 16px; width: fit-content; max-width: 100%; overflow: visible; }
@@ -86,11 +86,11 @@ aside nav a.on { background: var(--accent-soft); color: var(--accent); font-weig
   .shell { display: block; padding-bottom: calc(var(--nav) + env(safe-area-inset-bottom)); }
   aside, .long { display: none; }
   .mini { display: block; }
-  .top { padding: 8px 14px; padding-top: max(8px, env(safe-area-inset-top)); gap: 10px; }
+  .top { padding: 8px 18px; padding-top: max(8px, env(safe-area-inset-top)); gap: 10px; }
   .top.plain .search { visibility: hidden; }
   .top .btn { padding: 6px 11px; }
   .search input { font-size: 16px; min-height: 40px; }
-  .tabs { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; position: fixed; inset: auto 0 0 0; z-index: 6; background: var(--surface); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
+  .tabs { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; position: fixed; inset: auto 0 0 0; z-index: 6; background: var(--bg); padding-bottom: env(safe-area-inset-bottom); }
   .tabs a { display: grid; justify-items: center; align-content: center; gap: 2px; height: var(--nav); color: var(--muted); font-size: 11px; }
   .tabs a:hover { text-decoration: none; }
   .tabs a.on { color: var(--accent); font-weight: 600; }

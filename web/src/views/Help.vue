@@ -31,7 +31,7 @@ const jump = (id: string) => document.getElementById(id)?.scrollIntoView({ behav
 </template>
 <style scoped>
 .find { max-width: 280px; }
-.cols { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 22px; align-items: start; }
+.cols { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 40px; align-items: start; }
 .toc { position: sticky; top: 84px; display: grid; }
 .toc .btn { justify-content: flex-start; white-space: normal; text-align: left; color: var(--muted); }
 article { max-width: 720px; scroll-margin-top: 78px; line-height: 1.75; }

@@ -40,8 +40,8 @@ const pick = (h?: Hit) => { if (h) { emit('update:modelValue', h); q.value = '' 
   </div>
 </template>
 <style scoped>
-.picked { display: flex; align-items: center; border: 1px solid var(--accent); background: var(--accent-soft); border-radius: 8px; padding-left: 11px; min-height: 38px; }
-.hits { border: 1px solid var(--line); border-radius: 8px; margin-top: 4px; max-height: 220px; overflow: auto; }
+.picked { display: flex; align-items: center; background: var(--sunken); border-radius: 8px; padding-left: 11px; min-height: 38px; }
+.hits { box-shadow: 0 6px 24px #0002; border-radius: 8px; margin-top: 4px; max-height: 220px; overflow: auto; }
 .at { background: var(--sunken); }
 p { margin-top: 6px; }
 </style>

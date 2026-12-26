@@ -45,20 +45,19 @@ const now = () => { picked.value = iso(new Date()); router.replace({ query: {} }
   </div>
 </template>
 <style scoped>
-.cal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); overflow: hidden; }
+.cal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
 .wd { text-align: center; padding: 8px 0; }
 .day { display: flex; flex-direction: column; align-items: stretch; gap: 3px; min-height: 104px; padding: 6px; border: 0; border-top: 1px solid var(--line); background: none; text-align: left; }
-.day:not(:nth-child(7n)) { border-right: 1px solid var(--line); }
 .day:hover { background: var(--sunken); }
 .day:focus-visible { outline-offset: -2px; }
-.day.on { background: var(--accent-soft); }
+.day.on { background: var(--sunken); }
 .out .n { opacity: .4; }
 .n { width: 26px; height: 26px; display: grid; place-items: center; border-radius: 50%; }
 .today .n { background: var(--fill); color: var(--on-fill); font-weight: 600; opacity: 1; }
-.ev { display: block; }
+.ev { display: block; margin: 0; } .ev::before { display: inline-block; margin-right: 6px; vertical-align: middle; }
 .dots { display: none; }
 @media (max-width: 760px) {
-  .day { min-height: 54px; align-items: center; padding: 5px 0; border-right: 0 !important; }
+  .day { min-height: 54px; align-items: center; padding: 5px 0; }
   .ev, .more { display: none; }
   .dots { display: flex; gap: 4px; height: 6px; }
   .dots i { width: 6px; height: 6px; border-radius: 50%; background: hsl(var(--h) 65% 52%); }

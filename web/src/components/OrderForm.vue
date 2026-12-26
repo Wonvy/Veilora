@@ -93,9 +93,9 @@ async function save() {
 </template>
 <style scoped>
 .dates { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
-.lines li { display: flex; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.lines li { display: flex; gap: 12px; padding: 10px 0; }
 .mini { gap: 6px; } .edit { flex-wrap: nowrap; } .edit select { width: 96px; flex: none; } .qty { width: 76px; flex: none; }
 .find { margin-top: 10px; } .hint { margin-top: 6px; }
-.hits { border: 1px solid var(--line); border-radius: 8px; margin-top: 6px; max-height: 290px; overflow: auto; } .hits li + li { border-top: 1px solid var(--line); } .hits .item { padding: 8px 12px; }
+.hits { box-shadow: 0 6px 24px #0002; border-radius: 8px; margin-top: 6px; max-height: 290px; overflow: auto; } .hits .item { padding: 8px 12px; }
 @media (max-width: 520px) { .dates { grid-template-columns: 1fr 1fr; } .dates > :first-child { grid-column: 1 / -1; } }
 </style>

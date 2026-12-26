@@ -60,10 +60,10 @@ const buffer = (d: string) => used(d) && !p.value.bookings.some((b: any) => b.pi
 </template>
 <style scoped>
 .cal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; text-align: center; }
-.day { padding: 9px 0; border-radius: 6px; background: var(--sunken); display: grid; } .day small { font-size: 10px; line-height: 1; } .out { opacity: .4; } .today { box-shadow: inset 0 0 0 2px var(--ink); }
+.day { padding: 9px 0; border-radius: 6px; display: grid; } .day small { font-size: 10px; line-height: 1; } .out { opacity: .4; } .today { box-shadow: inset 0 0 0 2px var(--ink); }
 .full { background: var(--fill); color: var(--on-fill); } .full.buf { background: color-mix(in oklab, var(--fill) 42%, var(--surface)); color: var(--ink); } .part { background: var(--accent-soft); }
 .key { width: 14px; height: 14px; border-radius: 4px; } .book { display: flex; gap: 10px; padding: 9px 0; flex-wrap: wrap; }
 .big { width: 100%; max-height: 420px; object-fit: contain; border-radius: 8px; background: var(--sunken); } .pick { border: 2px solid transparent; border-radius: 8px; padding: 0; background: none; } .pick.on { border-color: var(--accent); } .pick .thumb { display: block; }
-.sr { position: absolute; width: 1px; height: 1px; opacity: 0; } .adj { min-height: 0; padding: 0 4px; color: var(--accent); } .notes { white-space: pre-wrap; border-top: 1px solid var(--line); margin-top: 12px; padding-top: 12px; }
+.sr { position: absolute; width: 1px; height: 1px; opacity: 0; } .adj { min-height: 0; padding: 0 4px; color: var(--accent); } .notes { white-space: pre-wrap; margin-top: 18px; }
 @media (max-width: 900px) { .split > :last-child { order: -1; } }
 </style>

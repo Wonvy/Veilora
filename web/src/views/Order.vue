@@ -102,6 +102,6 @@ async function refundItem(i: any) { if (await ask(t('order.sale_return_ask', { n
 </template>
 <style scoped>
 .void { opacity: .55; } .void .amount { text-decoration: line-through; }
-.notes { white-space: pre-wrap; border-top: 1px solid var(--line); margin-top: 12px; padding-top: 12px; }
-fieldset { border: 1px solid var(--line); border-radius: 10px; padding: 14px; margin: 0; display: grid; gap: 12px; min-width: 0; }
+.notes { white-space: pre-wrap; margin-top: 18px; }
+fieldset { border: 0; padding: 0 0 10px; margin: 0; display: grid; gap: 12px; min-width: 0; }
 </style>

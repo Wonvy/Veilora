@@ -77,17 +77,17 @@ const go = (id?: number) => router.push({ path: '/graph', query: id ? { focus: i
   </div>
 </template>
 <style scoped>
-.graph-page { height: calc(100dvh - 63px); padding: 18px 24px; display: flex; flex-direction: column; gap: 12px; }
+.graph-page { height: calc(100dvh - 63px); padding: 20px 32px; display: flex; flex-direction: column; gap: 12px; }
 .bar { display: flex; gap: 14px; align-items: center; }
 .find { position: relative; flex: 1; max-width: 320px; margin-left: auto; }
 .find :deep(.hits) { position: absolute; z-index: 4; width: 100%; background: var(--surface); box-shadow: var(--lift); }
 .area { position: relative; flex: 1; min-height: 0; overflow: hidden; }
 .canvas { position: absolute; inset: 0; touch-action: none; }
 .mid { position: absolute; inset: 0; display: grid; place-content: center; }
-.legend { position: absolute; left: 14px; top: 12px; pointer-events: none; }
+.legend { position: absolute; left: 0; top: 12px; pointer-events: none; }
 .legend li { display: flex; gap: 8px; align-items: center; }
 .legend i { width: 22px; }
-.card { position: absolute; right: 14px; bottom: 14px; width: 270px; padding: 14px; display: grid; gap: 8px; box-shadow: var(--lift); }
+.card { position: absolute; right: 14px; bottom: 14px; width: 270px; padding: 16px; border-radius: 12px; background: var(--surface); display: grid; gap: 8px; box-shadow: var(--lift); }
 @media (max-width: 760px) {
   .graph-page { height: calc(100dvh - 59px - var(--nav) - env(safe-area-inset-bottom)); padding: 10px 12px; }
   .bar h1 { display: none; } .find { max-width: none; margin: 0; }
