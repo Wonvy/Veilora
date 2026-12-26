@@ -1,0 +1,128 @@
+import { onMounted, onUnmounted, reactive, ref } from 'vue'
+import { get } from './api'
+import { errorText, loadLocale, packs, t } from './i18n'
+
+export interface Label { id: number; kind: 'category' | 'tag'; name: string; color: string }
+export interface Source { id: number; code: string | null; name: string; is_referral: number; active: number }
+export type Role = 'owner' | 'manager' | 'sales'
+
+export const app = reactive({
+  ready: false, failed: '', version: '', needs_setup: false, can_setup: false,
+  branding: { name: 'Veilora', color: '#333333', logo: null as string | null },
+  user: null as { id: number; username: string; name: string; role: Role } | null,
+  sources: [] as Source[], labels: [] as Label[], users: [] as { id: number; name: string }[],
+})
+export const STAGES = ['new', 'following', 'appointed', 'visited', 'won', 'lost']
+export const RELATIONS = ['partner', 'family', 'friend', 'bestie', 'colleague', 'other']
+export const COLORS = ['red', 'orange', 'amber', 'green', 'teal', 'blue', 'pink', 'gray']
+
+export const isManager = () => app.user?.role === 'owner' || app.user?.role === 'manager'
+export const isOwner = () => app.user?.role === 'owner'
+export const sourceName = (s: { code?: string | null; name: string }) => (s.code ? t(`source.${s.code}`) : s.name)
+export const label = (id: number | null) => app.labels.find((l) => l.id === id)
+export const logoUrl = () => (app.branding.logo ? `/api/branding/logo?v=${encodeURIComponent(app.branding.logo)}` : '/icon.svg')
+
+export const dark = ref(document.documentElement.dataset.theme === 'dark')
+
+export async function boot() {
+  try {
+    const b = await get('/api/boot')
+    packs.value = b.languages
+    await loadLocale()
+    Object.assign(app, { sources: [], labels: [], users: [] }, b, { ready: true, failed: '' })
+    applyBrand()
+  } catch (e) {
+    app.failed = errorText(e)
+  }
+}
+
+type Rgb = number[]
+const rgb = (hex: string): Rgb => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16))
+const mix = (a: Rgb, b: Rgb, k: number): Rgb => a.map((v, i) => Math.round(v + (b[i] - v) * k))
+const luminance = (c: Rgb) => c.map((v) => v / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((n, v, i) => n + v * [0.2126, 0.7152, 0.0722][i], 0)
+const contrast = (a: Rgb, b: Rgb) => { const [x, y] = [luminance(a), luminance(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05) }
+/** Shifts a color only as far as it takes to stand out from the background. */
+function readable(c: Rgb, bg: Rgb, target: Rgb, min: number): Rgb {
+  for (let k = 0; k < 1; k += 0.05) { const m = mix(c, target, k); if (contrast(m, bg) >= min) return m }
+  return target
+}
+
+/** Any theme color has to work on both light and dark pages, so buttons and text get their own adjusted shade. */
+function applyBrand() {
+  const { color, name } = app.branding
+  const c = rgb(color), surface = dark.value ? rgb('#1d1d1d') : rgb('#ffffff'), far = dark.value ? rgb('#ffffff') : rgb('#000000')
+  const gray = Math.max(...c) - Math.min(...c) < 16
+  const fill = dark.value && gray ? rgb('#e4e4e4') : readable(c, surface, far, 1.8)
+  const accent = dark.value && gray ? rgb('#ededed') : readable(c, surface, far, 4.8)
+  const s = document.documentElement.style
+  s.setProperty('--fill', `rgb(${fill})`)
+  s.setProperty('--on-fill', contrast(fill, rgb('#ffffff')) >= 4 ? '#fff' : '#1a1a1a')
+  s.setProperty('--accent', `rgb(${accent})`)
+  document.title = name
+  for (const id of ['favicon', 'touch-icon']) document.getElementById(id)?.setAttribute('href', logoUrl())
+}
+
+export type Theme = 'system' | 'light' | 'dark'
+export const theme = ref<Theme>((localStorage.getItem('theme') as Theme) ?? 'system')
+const media = matchMedia('(prefers-color-scheme: dark)')
+export function setTheme(v: Theme) {
+  theme.value = v
+  if (v === 'system') localStorage.removeItem('theme')
+  else localStorage.setItem('theme', v)
+  dark.value = v === 'dark' || (v === 'system' && media.matches)
+  document.documentElement.dataset.theme = dark.value ? 'dark' : 'light'
+  applyBrand()
+}
+media.addEventListener('change', () => theme.value === 'system' && setTheme('system'))
+
+export const toasts = reactive<{ id: number; text: string; bad: boolean }[]>([])
+let seq = 0
+export function toast(text: string, bad = false) {
+  const id = ++seq
+  toasts.push({ id, text, bad })
+  setTimeout(() => toasts.splice(toasts.findIndex((x) => x.id === id), 1), bad ? 6000 : 2800)
+}
+
+export const asking = ref<{ text: string; action: string; danger: boolean; done: (ok: boolean) => void } | null>(null)
+export const ask = (text: string, action: string, danger = false) =>
+  new Promise<boolean>((done) => (asking.value = { text, action, danger, done: (ok) => { asking.value = null; done(ok) } }))
+
+/** Runs an action once at a time and reports failure as a toast. Returns true on success. */
+export function useAction() {
+  const busy = ref(false)
+  const run = async (fn: () => Promise<unknown>, done?: string) => {
+    if (busy.value) return false
+    busy.value = true
+    try {
+      await fn()
+      if (done) toast(done)
+      return true
+    } catch (e) {
+      toast(errorText(e), true)
+      return false
+    } finally {
+      busy.value = false
+    }
+  }
+  return { busy, run }
+}
+
+/** Loads on mount and again whenever the tab comes back, since other staff edit the same data. */
+export function useLoad<T>(fn: () => Promise<T>) {
+  const data = ref<T | null>(null)
+  const error = ref('')
+  let n = 0
+  const load = async () => {
+    const mine = ++n
+    try {
+      const r = await fn()
+      if (mine === n) { data.value = r as any; error.value = '' }
+    } catch (e) {
+      if (mine === n) error.value = errorText(e)
+    }
+  }
+  const visible = () => document.visibilityState === 'visible' && load()
+  onMounted(() => { load(); document.addEventListener('visibilitychange', visible) })
+  onUnmounted(() => { n++; document.removeEventListener('visibilitychange', visible) })
+  return { data, error, load }
+}

@@ -1,0 +1,49 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { get } from '../api'
+import ProductForm from '../components/ProductForm.vue'
+import Icon from '../components/Icon.vue'
+import { money, TYPES } from '../goods'
+import { t } from '../i18n'
+import { isManager, useLoad } from '../store'
+const route = useRoute(), router = useRouter()
+const qs = () => new URLSearchParams(Object.entries(route.query).filter(([, v]) => v) as [string, string][])
+const { data, error, load } = useLoad(() => get(`/api/products?${qs()}`))
+watch(() => route.query, () => route.path === '/products' && load())
+const val = (k: string) => String(route.query[k] ?? '')
+const set = (x: Record<string, string>) => router.replace({ query: { ...route.query, page: undefined, ...Object.fromEntries(Object.entries(x).map(([k, v]) => [k, v || undefined])) } })
+const pick = (e: Event) => (e.target as HTMLInputElement).value
+const setFrom = (v: string) => set({ from: v, to: v && val('to') >= v ? val('to') : v, free: v ? '1' : '' })
+const pages = computed(() => Math.max(1, Math.ceil((data.value?.total ?? 0) / 24)))
+const adding = ref(false)
+const filtered = computed(() => ['q', 'type', 'state', 'from', 'low'].some(val))
+</script>
+<template>
+  <div class="page">
+    <div class="row between"><h1>{{ t('nav.products') }} <span v-if="data" class="muted num total">{{ data.total }}</span></h1><button v-if="isManager()" class="btn main" @click="adding = true">{{ t('product.add') }}</button></div>
+    <div class="row filters"><select :value="val('type')" :aria-label="t('f.product_type')" @change="set({ type: pick($event) })"><option value="">{{ t('f.product_type') }}</option><option v-for="x in TYPES" :key="x" :value="x">{{ t(`ptype.${x}`) }}</option></select>
+      <select :value="val('state')" :aria-label="t('f.state')" @change="set({ state: pick($event) })"><option value="">{{ t('products.current') }}</option><option v-for="x in ['active', 'maintenance', 'sold', 'retired']" :key="x" :value="x">{{ t(`pstate.${x}`) }}</option></select>
+      <span class="row span"><span class="small muted">{{ t('products.free_on') }}</span><input class="input" type="date" :value="val('from')" :aria-label="t('f.pickup_date')" @change="setFrom(pick($event))" /><input v-if="val('from')" class="input" type="date" :value="val('to')" :min="val('from')" :aria-label="t('f.return_date')" @change="set({ to: pick($event) })" /></span>
+      <label class="check"><input type="checkbox" :checked="!!val('low')" @change="set({ low: val('low') ? '' : '1' })" />{{ t('products.low') }}</label>
+      <button v-if="filtered" class="btn bare" @click="router.replace({ query: {} })">{{ t('filter.clear') }}</button></div>
+    <p v-if="error" class="note bad">{{ error }}</p>
+    <ul v-if="data?.items.length" class="cards"><li v-for="p in data.items" :key="p.id"><RouterLink :to="`/products/${p.id}`" class="panel card">
+      <img v-if="p.photo" :src="`/api/photos/${p.photo}`" alt="" loading="lazy" /><span v-else class="none"><Icon name="dress" /></span>
+      <span class="info"><b>{{ p.name }}</b><span class="small muted">{{ [p.code, p.size, p.color].filter(Boolean).join(' · ') || t(`ptype.${p.type}`) }}</span>
+        <span class="small num">{{ [p.rentable && `${t('mode.rent')} ${money(p.rent_price)}`, p.sellable && `${t('mode.sale')} ${money(p.sale_price)}`].filter(Boolean).join(' · ') }}</span>
+        <span class="tags"><span v-if="p.kind === 'single' && !p.qty" class="chip c-gray">{{ t('pstate.sold') }}</span><span v-else-if="p.state !== 'active'" class="chip" :class="p.state === 'maintenance' ? 'c-amber' : 'c-gray'">{{ t(`pstate.${p.state}`) }}</span>
+          <span v-if="p.kind === 'stock'" class="chip" :class="p.qty <= p.low_stock ? 'c-red' : 'c-blue'">{{ t('order.stock_n', { n: p.qty }) }}</span></span></span></RouterLink></li></ul>
+    <p v-else-if="data" class="panel empty">{{ t(filtered ? 'products.no_match' : 'products.none') }}</p>
+    <div v-if="pages > 1" class="row pager"><button class="btn" :disabled="data!.page <= 1" @click="set({ page: String(data!.page - 1) })">{{ t('prev') }}</button><span class="num">{{ data!.page }} / {{ pages }}</span><button class="btn" :disabled="data!.page >= pages" @click="set({ page: String(data!.page + 1) })">{{ t('next') }}</button></div>
+    <ProductForm v-if="adding" @close="adding = false" @saved="(id: number) => router.push(`/products/${id}`)" />
+  </div>
+</template>
+<style scoped>
+.total { font-weight: 400; font-size: 16px; } .filters select, .filters input[type=date] { width: auto; } .filters .check { align-items: center; } .filters .check input { margin: 0; } .pager { justify-content: center; }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: 14px; }
+.card { display: flex; flex-direction: column; height: 100%; overflow: hidden; color: inherit; } .card:hover { text-decoration: none; border-color: var(--accent); }
+.card img, .none { width: 100%; aspect-ratio: 4 / 5; object-fit: cover; background: var(--sunken); } .none { display: grid; place-items: center; color: var(--muted); }
+.info { display: grid; gap: 2px; padding: 10px 12px 12px; overflow-wrap: anywhere; } .tags { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 2px; }
+@media (max-width: 760px) { .cards { grid-template-columns: 1fr 1fr; gap: 10px; } .span { width: 100%; flex-wrap: nowrap; } .span .input { min-width: 0; flex: 1; padding: 7px; } .filters select { width: calc(50% - 5px); } }
+</style>

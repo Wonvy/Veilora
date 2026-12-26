@@ -1,0 +1,47 @@
+<script setup lang="ts">
+import { computed, defineAsyncComponent } from 'vue'
+import { useRoute } from 'vue-router'
+import Icon from '../components/Icon.vue'
+import { t } from '../i18n'
+import { app, isManager, isOwner } from '../store'
+const C: Record<string, any> = {
+  me: defineAsyncComponent(() => import('./settings/Me.vue')), access: defineAsyncComponent(() => import('./settings/Access.vue')),
+  lists: defineAsyncComponent(() => import('./settings/Lists.vue')), data: defineAsyncComponent(() => import('./settings/Data.vue')),
+  rental: defineAsyncComponent(() => import('./settings/Rental.vue')),
+  users: defineAsyncComponent(() => import('./settings/Users.vue')), brand: defineAsyncComponent(() => import('./settings/Brand.vue')),
+  languages: defineAsyncComponent(() => import('./settings/Languages.vue')), backup: defineAsyncComponent(() => import('./settings/Backup.vue')),
+  audit: defineAsyncComponent(() => import('./settings/Audit.vue')),
+}
+const route = useRoute()
+const tabs = computed(() => ['me', 'access', ...(isManager() ? ['lists', 'data'] : []), ...(isOwner() ? ['users', 'rental', 'brand', 'languages', 'backup', 'audit'] : [])])
+const chosen = computed(() => tabs.value.includes(String(route.params.tab)))
+const tab = computed(() => (chosen.value ? String(route.params.tab) : 'me'))
+</script>
+<template>
+  <div class="page" :class="{ chosen }">
+    <h1 class="t">{{ t('nav.settings') }}</h1>
+    <div class="cols">
+      <nav class="menu panel"><RouterLink v-for="x in tabs" :key="x" :to="`/settings/${x}`" class="item" :class="{ on: x === tab }"><span class="grow">{{ t(`set.${x}`) }}</span><Icon name="next" /></RouterLink>
+        <RouterLink to="/graph" class="item help"><span class="grow">{{ t('nav.graph') }}</span><Icon name="next" /></RouterLink>
+        <RouterLink v-if="isManager()" to="/rewards" class="item help"><span class="grow">{{ t('nav.rewards') }}</span><Icon name="next" /></RouterLink>
+        <RouterLink to="/help" class="item help"><span class="grow">{{ t('nav.help') }}</span><Icon name="next" /></RouterLink><p class="small muted ver">v{{ app.version }}</p></nav>
+      <section class="stack content"><RouterLink to="/settings" class="back"><Icon name="back" />{{ t('nav.settings') }}</RouterLink><h2 class="h">{{ t(`set.${tab}`) }}</h2><component :is="C[tab]" /></section>
+    </div>
+  </div>
+</template>
+<style scoped>
+.cols { display: grid; grid-template-columns: 210px minmax(0, 720px); gap: 22px; align-items: start; }
+.menu { overflow: hidden; }
+.menu .on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.menu svg, .back, .help { display: none; }
+.ver { padding: 10px 16px; }
+.h { font-size: 18px; }
+@media (max-width: 760px) {
+  .cols { grid-template-columns: minmax(0, 1fr); }
+  .menu svg { display: block; color: var(--muted); } .help { display: flex; }
+  .menu .item { min-height: 50px; }
+  .menu .on { background: none; color: inherit; font-weight: 400; }
+  .content { display: none; }
+  .chosen .menu, .chosen .t { display: none; } .chosen .content { display: grid; } .chosen .back { display: inline-flex; align-items: center; gap: 4px; min-height: 40px; }
+}
+</style>

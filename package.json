@@ -1,0 +1,36 @@
+{
+  "name": "veilora",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev:server": "node --watch server/src/main.ts",
+    "dev:web": "vite web",
+    "build": "vite build web",
+    "start": "node server/src/main.ts",
+    "test": "node --test \"server/test/*.test.ts\"",
+    "check": "tsc -p server && vue-tsc -p web --noEmit"
+  },
+  "dependencies": {
+    "@fastify/cookie": "^11.1.6",
+    "@fastify/static": "^11.0.0",
+    "exceljs": "^4.4.0",
+    "fastify": "^5.12.10",
+    "pinyin-pro": "^3.29.5"
+  },
+  "devDependencies": {
+    "@antv/g6": "^5.1.1",
+    "@types/node": "^26.6.12",
+    "@types/qrcode": "^1.5.6",
+    "@vitejs/plugin-vue": "^6.1.2",
+    "qrcode": "^1.5.4",
+    "typescript": "^6.0.3",
+    "vite": "^8.4.6",
+    "vue": "^3.5.48",
+    "vue-router": "^5.7.7",
+    "vue-tsc": "^3.4.4"
+  }
+}
