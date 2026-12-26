@@ -42,6 +42,16 @@ fn binary() -> Option<String> {
     list.into_iter().find(works).map(str::to_string)
 }
 
+/// Whether Cloudflare refused a temporary address because too many were requested.
+fn refused(line: &str) -> bool {
+    let low = line.to_lowercase();
+    low.contains("too many requests") || low.contains("status 429") || low.contains("status_code=\"429")
+}
+/// Seconds until the next try, and until the one after that. Asking again soon would only prolong a refusal.
+fn waits(delay: u64, busy: bool) -> (u64, u64) {
+    if busy { (delay.max(600), (delay.max(600) * 2).min(3600)) } else { (delay, (delay * 2).min(300)) }
+}
+
 impl Remote {
     pub fn new(dir: &Path, port: u16) -> Self {
         let file = dir.join("remote.json");
@@ -158,7 +168,9 @@ impl Remote {
         for line in out.into_iter().flat_map(|o| BufReader::new(o).split(b'\n')).map_while(Result::ok) {
             let line = String::from_utf8_lossy(&line);
             let low = line.to_lowercase();
-            if line.contains("ERR") || low.contains("error") || low.contains("failed") {
+            if !named && refused(&line) {
+                problem = "busy".into();
+            } else if problem != "busy" && (line.contains("ERR") || low.contains("error") || low.contains("failed")) {
                 // Without the time at the start of the line.
                 problem = line.split_once("Z ").map_or(line.as_ref(), |x| x.1).trim().to_string();
             }
@@ -192,8 +204,8 @@ impl Remote {
             let _ = c.wait();
         }
         (s.state, s.url, s.error) = ("error", String::new(), problem.chars().take(300).collect());
-        let wait = s.delay;
-        s.delay = (wait * 2).min(300);
+        let (wait, next) = waits(s.delay, problem == "busy");
+        s.delay = next;
         drop(s);
         let me = self.clone();
         std::thread::spawn(move || {
@@ -212,5 +224,21 @@ impl Remote {
             let _ = c.wait();
         }
         (s.state, s.url, s.error) = ("off", String::new(), String::new());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_refusal_waits_longer_than_a_lost_connection() {
+        assert!(refused("ERR quick tunnel provisioning failed with status 429"));
+        assert!(refused("ERR Error unmarshaling QuickTunnel response status_code=\"429 Too Many Requests\""));
+        assert!(!refused("ERR failed to dial port 4290"));
+        assert_eq!(waits(5, false), (5, 10));
+        assert_eq!(waits(300, false), (300, 300));
+        assert_eq!(waits(5, true), (600, 1200));
+        assert_eq!(waits(3600, true), (3600, 3600));
     }
 }

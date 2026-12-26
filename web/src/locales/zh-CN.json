@@ -185,6 +185,7 @@
   "remote.starting": "正在连接 Cloudflare…",
   "remote.online": "已连接",
   "remote.error": "连接失败，稍后自动重试。",
+  "remote.busy": "临时网址申请得太频繁，Cloudflare 暂时拒绝了。至少 10 分钟后会自动重试，请不要反复开关。经常外出使用建议改用固定网址。",
   "lists.category": "客户分类",
   "lists.category_note": "每位客户选一个",
   "lists.tag": "标签",

@@ -32,7 +32,7 @@ async function apply(enabled: boolean) {
     <Qr v-if="data?.remote" :url="data.remote" /><p v-else class="muted small">{{ t('access.remote_off') }}</p>
     <template v-if="r">
       <p v-if="!r.installed" class="note">{{ t('remote.install') }}</p>
-      <p v-if="r.enabled" class="small" :class="r.state === 'error' ? 'bad' : r.state === 'online' ? 'good' : 'muted'">{{ t(`remote.${r.state}`) }}<template v-if="r.error"> {{ r.error }}</template></p>
+      <p v-if="r.enabled" class="small" :class="r.state === 'error' ? 'bad' : r.state === 'online' ? 'good' : 'muted'">{{ t(r.error === 'busy' ? 'remote.busy' : `remote.${r.state}`) }}<template v-if="r.error && r.error !== 'busy'"> {{ r.error }}</template></p>
       <form class="stack" @submit.prevent="apply(true)">
         <label class="check"><input v-model="f.mode" type="radio" value="quick" /><span>{{ t('remote.quick') }}<br /><span class="small muted">{{ t('remote.quick_note') }}</span></span></label>
         <label class="check"><input v-model="f.mode" type="radio" value="named" /><span>{{ t('remote.named') }}<br /><span class="small muted">{{ t('remote.named_note', { url: r.service }) }}</span></span></label>
