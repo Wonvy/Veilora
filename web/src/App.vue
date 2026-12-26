@@ -64,7 +64,7 @@ function search() {
 <style scoped>
 .boot { min-height: 100dvh; display: grid; place-content: center; justify-items: center; gap: 14px; padding: 20px; }
 .shell { display: grid; grid-template-columns: var(--side) minmax(0, 1fr); min-height: 100dvh; }
-aside { position: sticky; top: 0; height: 100dvh; padding: 18px 12px; display: flex; flex-direction: column; gap: 20px; }
+aside { position: sticky; top: 0; height: 100dvh; padding: 18px 12px; display: flex; flex-direction: column; gap: 20px; background: var(--tint); }
 .brand { display: flex; align-items: center; gap: 10px; padding: 0 8px; color: var(--ink); font-size: 16px; font-weight: 650; line-height: 1.3; }
 .brand:hover { text-decoration: none; }
 .brand img, .mini img { width: 34px; height: 34px; object-fit: contain; border-radius: 7px; flex: none; display: block; }
@@ -86,7 +86,8 @@ aside nav a.on { color: var(--accent); font-weight: 600; }
   .shell { display: block; padding-bottom: calc(var(--nav) + env(safe-area-inset-bottom)); }
   aside, .long { display: none; }
   .mini { display: block; }
-  .top { padding: 8px 18px; padding-top: max(8px, env(safe-area-inset-top)); gap: 10px; }
+  .top { background: var(--tint); padding: 8px 18px; padding-top: max(8px, env(safe-area-inset-top)); gap: 10px; }
+  .top .search { background: var(--surface); }
   .top.plain .search { visibility: hidden; }
   .top .btn { padding: 6px 11px; }
   .search input { font-size: 16px; min-height: 40px; }

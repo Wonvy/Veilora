@@ -1,0 +1,53 @@
+# Builds the Windows and Mac installers whenever a version tag such as v0.2.0 is pushed, checks that
+# each packaged app really starts, and attaches them to the GitHub release of that version.
+# It can also be started by hand from the Actions tab; the installers are then under the run's artifacts.
+name: installers
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, name: mac, files: "*.dmg", app: "mac-arm64/Veilora.app/Contents/MacOS/Veilora" }
+          - { os: windows-latest, name: windows, files: "*-setup.exe", app: "win-unpacked/Veilora.exe" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 26, cache: npm }
+      - name: The tag must match package.json
+        if: github.ref_type == 'tag'
+        run: test "$GITHUB_REF_NAME" = "v$(node -p "require('./package.json').version")"
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      - run: npm run dist
+        env: { CSC_IDENTITY_AUTO_DISCOVERY: "false" }
+      - name: Start the packaged app
+        run: |
+          export VEILORA_HOME="$RUNNER_TEMP/veilora-home"
+          "build/installers/${{ matrix.app }}" --hidden &
+          for i in $(seq 60); do curl -sf http://localhost:5210/api/boot && exit 0; sleep 1; done
+          cat "$VEILORA_HOME/veilora.log"; exit 1
+      - uses: actions/upload-artifact@v7
+        with: { name: "installers-${{ matrix.name }}", path: "build/installers/${{ matrix.files }}", if-no-files-found: error }
+  release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions: { contents: write, actions: read }
+    env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
+    steps:
+      - uses: actions/checkout@v7
+      - run: gh run download "$GITHUB_RUN_ID" --dir files
+      - run: |
+          gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --verify-tag --title "Veilora $GITHUB_REF_NAME" --notes-file RELEASE_NOTES.md
+          gh release upload "$GITHUB_REF_NAME" files/*/* --clobber

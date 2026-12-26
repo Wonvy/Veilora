@@ -18,20 +18,22 @@ A client and rental management system for bridal shops. Runs on one Windows or M
 - **访问**：店内局域网扫码访问，外出可用自己的 Cloudflare 隧道
 - **账号**：老板、店长、销售三种权限
 
-安装包、开机自启和在线更新还在开发中，目前需要用下面的方式启动。
+## 安装
 
-## 启动
+只需要装在一台当主机的电脑上，其他电脑和手机用浏览器访问，不用安装。
 
-需要 [Node.js](https://nodejs.org) 24 或更新版本。先点本页的 Code → Download ZIP 下载并解压，首次启动会自动安装依赖，需要联网。
+- **Windows**：运行 `Veilora-版本-windows-setup.exe`。没有购买代码签名证书，SmartScreen 提示时点“更多信息 → 仍要运行”。
+- **Mac**：打开 dmg，把 Veilora 拖到“应用程序”。没有 Apple 开发者签名，第一次打开会被拦下，到“系统设置 → 隐私与安全性”点“仍要打开”。M 系列芯片选 `arm64`，Intel 选 `x64`。
 
-- Windows：双击 `start.bat`
-- Mac：在终端运行 `sh start.command`
+首次使用要在主机上创建老板账号。其他设备连上店里的网络，用浏览器打开“设置 → 手机访问”里的地址，用自己的账号密码登录。
 
-浏览器会打开 http://localhost:5210 。首次使用必须在主机上创建老板账号。具体用法见系统里的“帮助”。
+### 不用安装包，从源码启动
+
+需要 [Node.js](https://nodejs.org) 24 或更新版本。下载并解压源码，Windows 双击 `start.bat`，Mac 在终端运行 `sh start.command`。
 
 ## 数据
 
-全部数据在 `data` 文件夹：
+安装版的数据在 `%APPDATA%\Veilora\data`（Windows）或 `~/Library/Application Support/Veilora/data`（Mac），卸载时会保留。源码启动时在项目的 `data` 文件夹：
 
 - `veilora.db`：数据库，包含 Logo 和语言包
 - `backups/`：自动备份
@@ -51,3 +53,27 @@ npm run build        # 编译前端，改动界面后需要运行
 
 - `server/src`：Fastify + SQLite。数据库结构改动要在 `db.ts` 的 `MIGRATIONS` 末尾追加，不要修改已发布的条目。
 - `web/src`：Vue 3。文案在 `locales`，中英文的键必须一致，测试会检查。
+- `desktop`：桌面程序（Electron），负责启动后端、托盘、开机自启，以及更新的验证和回滚。
+
+### 发布新版本
+
+1. 改 `package.json` 的 `version`，把更新说明写进 `RELEASE_NOTES.md`，提交并推送。
+2. 推送版本标签，GitHub Actions 会自动生成 Windows 和 Mac 安装包，放到仓库的 Releases：
+
+   ```
+   git tag v0.2.0
+   git push origin v0.2.0
+   ```
+
+3. 在保存签名私钥的电脑上发布在线更新：
+
+   ```
+   npm run dist:update   # 生成签名的更新包
+   npm run publish       # 上传 build/installers 到 Cloudflare R2
+   ```
+
+要在 R2 上同时提供安装包，先把它们下载到 `build/installers` 再运行 `npm run publish`；版本已经发布过时，用 `npm run publish -- --add-installers` 补传。在本机生成当前系统的安装包：`npm run dist`。
+
+- `package.json` 的 `r2` 是存储桶名和文件夹，`updates` 是它的公开网址。上传使用 `npx wrangler login` 的登录状态，或环境变量 `CLOUDFLARE_API_TOKEN` 和 `CLOUDFLARE_ACCOUNT_ID`。
+- 更新包用 `~/.veilora/update-key.pem` 签名。这个私钥不在仓库里，请另存一份：丢失后，已安装的程序无法再在线更新，只能重新安装。
+- 一般改动只需要发布在线更新包。改动 `desktop` 后，需要重新发布安装包。

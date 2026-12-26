@@ -3,7 +3,8 @@ import type { User } from './auth.ts'
 import type { Customers } from './customers.ts'
 import type { Row, Store } from './db.ts'
 import { rules, type Goods, type RentalRules } from './goods.ts'
-import { addDays, AppError, cents, count, dateField, idField, now, obj, oneOf, str, today, type Obj } from './util.ts'
+import { nameSpan, pinyinQuery } from './pinyin.ts'
+import { addDays, AppError, cents, count, dateField, idField, maskPhone, normalizePhone, now, obj, oneOf, str, today, type Obj } from './util.ts'
 
 export const PAY_TYPES = ['pay', 'refund', 'deposit_in', 'deposit_out', 'deposit_keep'] as const
 export const METHODS = ['cash', 'wechat', 'alipay', 'card', 'other'] as const
@@ -268,12 +269,15 @@ export class Orders {
     const w = ['1=1'], p: SQLInputValue[] = []
     if (u.role === 'sales') { w.push('c.owner_id=?'); p.push(u.id) }
     const text = str(q.q, 'q', 60)
+    const digits = /^\+?\d+$/.test(normalizePhone(text)) ? normalizePhone(text) : ''
+    const masked = u.role === 'sales' && this.store.setting('mask_phone', false)
     if (text) {
       const like = `%${text.replace(/[\\%_]/g, '\\$&')}%`
-      const parts = ["o.no LIKE ? ESCAPE '\\'", "c.name LIKE ? ESCAPE '\\'", 'c.phone LIKE ?',
+      const parts = ["o.no LIKE ? ESCAPE '\\'", "c.name LIKE ? ESCAPE '\\'",
         "EXISTS (SELECT 1 FROM order_items i JOIN products g ON g.id=i.product_id WHERE i.order_id=o.id AND (g.code LIKE ? ESCAPE '\\' OR g.name LIKE ? ESCAPE '\\'))"]
-      p.push(like, like, like, like, like)
-      const py = text.toLowerCase().replace(/[\s']/g, '')
+      p.push(like, like, like, like)
+      if (digits) { parts.push('c.phone LIKE ?'); p.push(`%${digits}%`) }
+      const py = pinyinQuery(text)
       if (/^[a-z]+$/.test(py)) { parts.push('pymatch(c.name_key,?)'); p.push(py) }
       w.push(`(${parts.join(' OR ')})`)
     }
@@ -286,9 +290,11 @@ export class Orders {
     const order = ({ pickup: 'o.pickup_date IS NULL,o.pickup_date', return: 'o.return_date IS NULL,o.return_date' } as Record<string, string>)[String(q.sort)] ?? 'o.id DESC'
     return {
       total: this.store.get(`SELECT COUNT(*) n FROM orders o JOIN customers c ON c.id=o.customer_id WHERE ${where}`, ...p)!.n as number, page, size, today: today(),
-      items: this.store.all(`SELECT o.id,o.no,o.status,o.pickup_date,o.return_date,o.event_date,o.due,o.paid,o.held,o.deposit,o.created_at,c.id AS customer_id,c.name AS customer_name,
-        (SELECT group_concat(g.name,'、') FROM order_items i JOIN products g ON g.id=i.product_id WHERE i.order_id=o.id) AS goods
-        FROM orders o JOIN customers c ON c.id=o.customer_id WHERE ${where} ORDER BY ${order},o.id DESC LIMIT ? OFFSET ?`, ...p, size, (page - 1) * size),
+      items: this.store.all(`SELECT o.id,o.no,o.status,o.pickup_date,o.return_date,o.event_date,o.due,o.paid,o.held,o.deposit,o.created_at,c.id AS customer_id,c.name AS customer_name,c.phone,
+        (SELECT group_concat(g.name || CASE WHEN g.code<>'' THEN ' '||g.code ELSE '' END,'、') FROM order_items i JOIN products g ON g.id=i.product_id WHERE i.order_id=o.id) AS goods
+        FROM orders o JOIN customers c ON c.id=o.customer_id WHERE ${where} ORDER BY ${order},o.id DESC LIMIT ? OFFSET ?`, ...p, size, (page - 1) * size)
+        // The phone only comes along when it is the reason for the match.
+        .map(({ phone, ...o }) => ({ ...o, span: nameSpan(o.customer_name, text), ...(digits && phone.includes(digits) && { phone: masked ? maskPhone(phone) : phone }) })),
     }
   }
 

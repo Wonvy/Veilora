@@ -26,7 +26,7 @@ const router = createRouter({
 })
 router.beforeEach((to) => {
   const tab = String(to.params.tab ?? '')
-  if (app.user && ((to.path === '/rewards' && !isManager()) || (['data', 'lists'].includes(tab) && !isManager()) || (['users', 'rental', 'brand', 'languages', 'backup', 'audit'].includes(tab) && !isOwner()))) return '/settings'
+  if (app.user && ((to.path === '/rewards' && !isManager()) || (['data', 'lists'].includes(tab) && !isManager()) || (['users', 'rental', 'brand', 'languages', 'backup', 'update', 'audit'].includes(tab) && !isOwner()))) return '/settings'
 })
 setLogoutHandler(() => (app.user = null))
 boot().then(() => createApp(App).use(router).mount('#app'))

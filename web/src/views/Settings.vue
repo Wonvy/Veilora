@@ -10,10 +10,11 @@ const C: Record<string, any> = {
   rental: defineAsyncComponent(() => import('./settings/Rental.vue')),
   users: defineAsyncComponent(() => import('./settings/Users.vue')), brand: defineAsyncComponent(() => import('./settings/Brand.vue')),
   languages: defineAsyncComponent(() => import('./settings/Languages.vue')), backup: defineAsyncComponent(() => import('./settings/Backup.vue')),
+  update: defineAsyncComponent(() => import('./settings/Update.vue')),
   audit: defineAsyncComponent(() => import('./settings/Audit.vue')),
 }
 const route = useRoute()
-const tabs = computed(() => ['me', 'access', ...(isManager() ? ['lists', 'data'] : []), ...(isOwner() ? ['users', 'rental', 'brand', 'languages', 'backup', 'audit'] : [])])
+const tabs = computed(() => ['me', 'access', ...(isManager() ? ['lists', 'data'] : []), ...(isOwner() ? ['users', 'rental', 'brand', 'languages', 'backup', 'update', 'audit'] : [])])
 const chosen = computed(() => tabs.value.includes(String(route.params.tab)))
 const tab = computed(() => (chosen.value ? String(route.params.tab) : 'me'))
 </script>
@@ -21,7 +22,7 @@ const tab = computed(() => (chosen.value ? String(route.params.tab) : 'me'))
   <div class="page" :class="{ chosen }">
     <h1 class="t">{{ t('nav.settings') }}</h1>
     <div class="cols">
-      <nav class="menu panel"><RouterLink v-for="x in tabs" :key="x" :to="`/settings/${x}`" class="item" :class="{ on: x === tab }"><span class="grow">{{ t(`set.${x}`) }}</span><Icon name="next" /></RouterLink>
+      <nav class="menu panel"><RouterLink v-for="x in tabs" :key="x" :to="`/settings/${x}`" class="item" :class="{ on: x === tab }"><span class="grow">{{ t(`set.${x}`) }}<span v-if="x === 'update' && app.update" class="chip c-red new">{{ t('update.new') }}</span></span><Icon name="next" /></RouterLink>
         <RouterLink to="/graph" class="item help"><span class="grow">{{ t('nav.graph') }}</span><Icon name="next" /></RouterLink>
         <RouterLink v-if="isManager()" to="/rewards" class="item help"><span class="grow">{{ t('nav.rewards') }}</span><Icon name="next" /></RouterLink>
         <RouterLink to="/help" class="item help"><span class="grow">{{ t('nav.help') }}</span><Icon name="next" /></RouterLink><p class="small muted ver">v{{ app.version }}</p></nav>
@@ -35,6 +36,8 @@ const tab = computed(() => (chosen.value ? String(route.params.tab) : 'me'))
 .menu .item:hover { color: var(--ink); background: none; }
 .menu .on { color: var(--accent); font-weight: 600; }
 .menu svg, .back, .help { display: none; }
+
+.new { margin-left: 10px; }
 .ver { padding: 10px 0; }
 .h { font-size: 18px; }
 @media (max-width: 760px) {

@@ -3,7 +3,9 @@ import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { get } from '../api'
 import Chips from '../components/Chips.vue'
+import Mark from '../components/Mark.vue'
 import { date, t } from '../i18n'
+import { matchAt } from '../search'
 import { app, isManager, sourceName, STAGES, useLoad } from '../store'
 const route = useRoute(), router = useRouter()
 const qs = () => new URLSearchParams(Object.entries(route.query).filter(([, v]) => v) as [string, string][])
@@ -11,6 +13,8 @@ const { data, error, load } = useLoad(() => get(`/api/customers?${qs()}`))
 watch(() => route.query, () => route.path === '/customers' && load())
 const set = (k: string, v: string) => router.replace({ query: { ...route.query, [k]: v || undefined, ...(k !== 'page' && { page: undefined }) } })
 const val = (k: string) => String(route.query[k] ?? '')
+/** Matches in fields the list does not normally show, so it is clear why a client was found. */
+const also = (c: any) => [['f.partner_name', c.partner_name, c.partner_span], ['f.wechat', c.wechat]].filter(([, v, span]) => v && val('q') && (span || matchAt(v, val('q')))) as [string, string, [number, number]?][]
 const tags = computed(() => val('tags').split(',').filter(Boolean))
 const toggleTag = (id: number) => { const s = String(id); set('tags', (tags.value.includes(s) ? tags.value.filter((x) => x !== s) : [...tags.value, s]).join(',')) }
 const filters = ['stage', 'source', 'category', 'tags', 'owner', 'due', 'deleted']
@@ -40,13 +44,14 @@ const pick = (e: Event) => (e.target as HTMLSelectElement).value
       <div class="desk scroll"><table>
         <thead><tr><th>{{ t('f.name') }}</th><th>{{ t('f.phone') }}</th><th>{{ t('f.source_id') }}</th><th>{{ t('f.wedding_date') }}</th><th>{{ t('f.next_follow_at') }}</th><th v-if="isManager()">{{ t('f.owner_id') }}</th></tr></thead>
         <tbody><tr v-for="c in data.items" :key="c.id" @click="router.push(`/customers/${c.id}`)">
-          <td><RouterLink :to="`/customers/${c.id}`" class="name" @click.stop>{{ c.name }}</RouterLink> <span v-if="c.referral_count" class="small muted">{{ t('customers.introduced', { n: c.referral_count }) }}</span><br /><Chips :stage="c.stage" :category="c.category_id" :tags="c.tag_ids" /></td>
-          <td class="num">{{ c.phone }}</td>
+          <td><RouterLink :to="`/customers/${c.id}`" class="name" @click.stop><Mark :text="c.name" :q="val('q')" :span="c.span" /></RouterLink> <span v-if="c.referral_count" class="small muted">{{ t('customers.introduced', { n: c.referral_count }) }}</span><br /><Chips :stage="c.stage" :category="c.category_id" :tags="c.tag_ids" /><div v-for="[k, v, s] in also(c)" :key="k" class="small muted">{{ t(k) }} <Mark :text="v" :q="val('q')" :span="s" /></div></td>
+          <td class="num"><Mark :text="c.phone" :q="val('q')" /></td>
           <td>{{ c.source_name ? sourceName({ code: c.source_code, name: c.source_name }) : '' }}<div v-if="c.referrer_name" class="small muted">{{ c.referrer_name }}</div></td>
           <td class="num">{{ date(c.wedding_date) }}</td><td class="num">{{ date(c.next_follow_at) }}</td><td v-if="isManager()">{{ c.owner_name }}</td></tr></tbody>
       </table></div>
       <ul class="list phone"><li v-for="c in data.items" :key="c.id"><RouterLink class="item" :to="`/customers/${c.id}`">
-        <span class="grow"><span class="row between"><b>{{ c.name }}</b><span class="small muted num">{{ c.phone }}</span></span><Chips :stage="c.stage" :category="c.category_id" :tags="c.tag_ids" />
+        <span class="grow"><span class="row between"><b><Mark :text="c.name" :q="val('q')" :span="c.span" /></b><span class="small muted num"><Mark :text="c.phone" :q="val('q')" /></span></span><Chips :stage="c.stage" :category="c.category_id" :tags="c.tag_ids" />
+          <span v-for="[k, v, s] in also(c)" :key="k" class="small muted line">{{ t(k) }} <Mark :text="v" :q="val('q')" :span="s" /></span>
           <span class="small muted line"><template v-if="c.wedding_date">{{ t('f.wedding_date') }} {{ date(c.wedding_date) }}</template><template v-if="c.referrer_name"> · {{ t('customers.by', { name: c.referrer_name }) }}</template></span></span></RouterLink></li></ul>
     </section>
     <p v-else-if="data" class="panel empty">{{ t(val('q') || count ? 'customers.no_match' : 'customers.none') }}</p>

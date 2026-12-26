@@ -7,8 +7,8 @@ export interface Source { id: number; code: string | null; name: string; is_refe
 export type Role = 'owner' | 'manager' | 'sales'
 
 export const app = reactive({
-  ready: false, failed: '', version: '', needs_setup: false, can_setup: false,
-  branding: { name: 'Veilora', color: '#333333', logo: null as string | null },
+  ready: false, failed: '', version: '', update: '', needs_setup: false, can_setup: false,
+  branding: { name: 'Veilora', color: '#695a3b', logo: null as string | null },
   user: null as { id: number; username: string; name: string; role: Role } | null,
   sources: [] as Source[], labels: [] as Label[], users: [] as { id: number; name: string }[],
 })
@@ -50,11 +50,17 @@ function readable(c: Rgb, bg: Rgb, target: Rgb, min: number): Rgb {
 /** Any theme color has to work on both light and dark pages, so buttons and text get their own adjusted shade. */
 function applyBrand() {
   const { color, name } = app.branding
-  const c = rgb(color), surface = dark.value ? rgb('#1d1d1d') : rgb('#ffffff'), far = dark.value ? rgb('#ffffff') : rgb('#000000')
+  const c = rgb(color), surface = dark.value ? mix(rgb('#1d1d1d'), c, 0.07) : rgb('#ffffff'), far = dark.value ? rgb('#ffffff') : rgb('#000000')
   const gray = Math.max(...c) - Math.min(...c) < 16
   const fill = dark.value && gray ? rgb('#e4e4e4') : readable(c, surface, far, 1.8)
   const accent = dark.value && gray ? rgb('#ededed') : readable(c, surface, far, 4.8)
+  // The default comes with its own cream; any other color tints the page with itself.
+  const cream = color.toLowerCase() === '#695a3b'
+  const tones: Record<string, Rgb> = dark.value
+    ? { bg: mix(rgb('#151515'), c, 0.06), surface, tint: mix(rgb('#1a1a1a'), c, 0.09), sunken: mix(rgb('#282828'), c, 0.08), line: mix(rgb('#2b2b2b'), c, 0.09) }
+    : { bg: surface, surface, tint: cream ? rgb('#f9f0e3') : mix(surface, c, 0.07), sunken: cream ? rgb('#f8f4ec') : mix(surface, c, 0.055), line: mix(surface, c, 0.13) }
   const s = document.documentElement.style
+  for (const k in tones) s.setProperty(`--${k}`, `rgb(${tones[k]})`)
   s.setProperty('--fill', `rgb(${fill})`)
   s.setProperty('--on-fill', contrast(fill, rgb('#ffffff')) >= 4 ? '#fff' : '#1a1a1a')
   s.setProperty('--accent', `rgb(${accent})`)

@@ -1,7 +1,7 @@
 import type { SQLInputValue } from 'node:sqlite'
 import type { User } from './auth.ts'
 import type { Row, Store } from './db.ts'
-import { nameKey } from './pinyin.ts'
+import { nameKey, nameSpan, pinyinQuery } from './pinyin.ts'
 import { AppError, dateField, idField, maskPhone, normalizePhone, now, obj, oneOf, str, today, type Obj } from './util.ts'
 
 export const STAGES = ['new', 'following', 'appointed', 'visited', 'won', 'lost'] as const
@@ -56,8 +56,8 @@ export class Customers {
       p.push(like, like, like)
       const digits = normalizePhone(text)
       if (/^\+?\d+$/.test(digits)) { parts.push('c.phone LIKE ?'); p.push(`%${digits}%`) }
-      const py = text.toLowerCase().replace(/[\s']/g, '')
-      if (/^[a-z0-9]+$/.test(py)) { parts.push('pymatch(c.name_key,?)', 'pymatch(c.partner_key,?)'); p.push(py, py) }
+      const py = pinyinQuery(text)
+      if (py) { parts.push('pymatch(c.name_key,?)', 'pymatch(c.partner_key,?)'); p.push(py, py) }
       w.push(`(${parts.join(' OR ')})`)
     }
     if (q.stage) { w.push('c.stage=?'); p.push(oneOf(q.stage, STAGES, 'stage')) }
@@ -81,20 +81,21 @@ export class Customers {
       referrals: 'referral_count DESC', recent: 'c.updated_at DESC' } as Record<string, string>)[String(q.sort)] ?? 'c.updated_at DESC'
     const total = this.store.get(`SELECT COUNT(*) n FROM customers c WHERE ${where}`, ...params)!.n as number
     const items = this.store.all(`${SELECT} WHERE ${where} ORDER BY ${sort}, c.id DESC LIMIT ? OFFSET ?`, ...params, size, (page - 1) * size)
-    return { total, page, size, items: items.map((c) => this.present(u, c)) }
+    return { total, page, size, items: items.map((c) => ({ ...this.present(u, c), ...spans(c, q.q) })) }
   }
 
   /** Everyone may attribute a referral to any customer, so this shows names of others' customers but masks phones. */
   lookup(u: User, text: string, mine = false) {
-    if (mine) return this.list(u, { q: text }).items.slice(0, 12).map(brief)
+    const hit = (c: Row) => ({ ...brief(c), span: nameSpan(c.name, text) })
+    if (mine) return this.list(u, { q: text }).items.slice(0, 12).map(hit)
     const all: User = { ...u, role: 'manager' }
     const { where, params } = this.filter(all, { q: text })
     // Phone fragments would let sales confirm hidden numbers digit by digit; require a whole number from them.
     if (u.role === 'sales' && /^\+?[\d\s-]+$/.test(text)) {
       return this.store.all(`${SELECT} WHERE c.deleted_at IS NULL AND ((c.phone=? AND c.phone<>'') OR (c.owner_id=? AND c.phone LIKE ?)) LIMIT 12`,
-        normalizePhone(text), u.id, `%${normalizePhone(text)}%`).map(brief)
+        normalizePhone(text), u.id, `%${normalizePhone(text)}%`).map(hit)
     }
-    return this.store.all(`${SELECT} WHERE ${where} ORDER BY c.updated_at DESC LIMIT 12`, ...params).map(brief)
+    return this.store.all(`${SELECT} WHERE ${where} ORDER BY c.updated_at DESC LIMIT 12`, ...params).map(hit)
   }
 
   detail(u: User, id: number) {
@@ -315,4 +316,6 @@ export class Customers {
 }
 
 const tagIds = (c: Row): number[] => (c.tag_ids ? String(c.tag_ids).split(',').map(Number) : [])
+/** Where a pinyin search matched; plain text matches are found by the page itself. */
+const spans = (c: Row, q: unknown) => (typeof q === 'string' && q ? { span: nameSpan(c.name, q), partner_span: nameSpan(c.partner_name, q) } : {})
 const brief = (c: Row) => ({ id: c.id, name: c.name, phone: maskPhone(c.phone), wedding_date: c.wedding_date })

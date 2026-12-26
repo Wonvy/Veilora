@@ -5,6 +5,7 @@ import { money, shift, toCents, yuan } from '../goods'
 import { date, errorText, t } from '../i18n'
 import { toast } from '../store'
 import Icon from './Icon.vue'
+import Mark from './Mark.vue'
 import Modal from './Modal.vue'
 import Picker from './Picker.vue'
 import Thumb from './Thumb.vue'
@@ -80,7 +81,7 @@ async function save() {
             <input v-model="l.price" class="input" type="number" min="0" step="0.01" inputmode="decimal" required :aria-label="t('f.price')" /></div></div></li></ul>
         <div class="find"><input v-model="q" class="input" type="search" :placeholder="t('order.find')" autocomplete="off" @focus="open = true" @keydown.enter.prevent="hits[0] && !taken(hits[0]) && add(hits[0])" />
           <p v-if="open && !dated" class="small muted hint">{{ t('order.dates_first') }}</p><p v-if="searchError" class="small bad">{{ searchError }}</p>
-          <ul v-if="open" class="hits"><li v-for="p in hits" :key="p.id"><button type="button" class="item" :disabled="taken(p)" @click="add(p)"><Thumb :id="p.photo" /><span class="grow"><b>{{ p.name }}</b> <span class="muted small">{{ [p.code, p.size, p.color].filter(Boolean).join(' · ') }}</span><br />
+          <ul v-if="open" class="hits"><li v-for="p in hits" :key="p.id"><button type="button" class="item" :disabled="taken(p)" @click="add(p)"><Thumb :id="p.photo" /><span class="grow"><b><Mark :text="p.name" :q="q" :span="p.span" /></b> <span class="muted small"><Mark :text="p.code" :q="q" /> {{ [p.size, p.color].filter(Boolean).join(' · ') }}</span><br />
             <span class="small muted">{{ [p.rentable && `${t('mode.rent')} ${money(p.rent_price)}`, p.sellable && `${t('mode.sale')} ${money(p.sale_price)}`].filter(Boolean).join(' · ') }}</span></span>
             <span v-if="p.free !== undefined && p.rentable" class="small" :class="p.free ? 'good' : 'bad'">{{ p.free ? (p.kind === 'stock' ? t('order.free_n', { n: p.free }) : t('order.free')) : t('order.taken') }}</span><span v-else-if="p.kind === 'stock'" class="small muted">{{ t('order.stock_n', { n: p.qty }) }}</span></button></li>
             <li v-if="!hits.length" class="empty">{{ t('products.no_match') }}</li></ul></div></div>

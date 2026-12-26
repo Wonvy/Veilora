@@ -1,7 +1,7 @@
 import type { SQLInputValue } from 'node:sqlite'
 import type { User } from './auth.ts'
 import type { Row, Store } from './db.ts'
-import { nameKey } from './pinyin.ts'
+import { nameKey, nameSpan, pinyinQuery } from './pinyin.ts'
 import { addDays, AppError, cents, count, dateField, idField, imageType, now, obj, oneOf, str, today, type Obj } from './util.ts'
 
 export const TYPES = ['gown', 'dress', 'suit', 'veil', 'jewelry', 'shoes', 'gloves', 'other'] as const
@@ -73,8 +73,8 @@ export class Goods {
       const like = `%${text.replace(/[\\%_]/g, '\\$&')}%`
       const parts = ["p.name LIKE ? ESCAPE '\\'", "p.code LIKE ? ESCAPE '\\'"]
       p.push(like, like)
-      const py = text.toLowerCase().replace(/[\s']/g, '')
-      if (/^[a-z0-9]+$/.test(py)) { parts.push('pymatch(p.name_key,?)'); p.push(py) }
+      const py = pinyinQuery(text)
+      if (py) { parts.push('pymatch(p.name_key,?)'); p.push(py) }
       w.push(`(${parts.join(' OR ')})`)
     }
     if (q.type) { w.push('p.type=?'); p.push(oneOf(q.type, TYPES, 'type')) }
@@ -96,7 +96,7 @@ export class Goods {
       if (q.free === '1') rows = rows.filter((x) => x.free > 0)
     }
     const size = 24, page = Math.max(1, Math.floor(Number(q.page)) || 1)
-    return { total: rows.length, page, size, items: rows.slice((page - 1) * size, page * size).map((x) => this.present(u, x)) }
+    return { total: rows.length, page, size, items: rows.slice((page - 1) * size, page * size).map((x) => ({ ...this.present(u, x), span: nameSpan(x.name, text) })) }
   }
 
   detail(u: User, id: number, canSee: (c: Row) => boolean) {

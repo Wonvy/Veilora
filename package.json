@@ -12,7 +12,12 @@
     "build": "vite build web",
     "start": "node server/src/main.ts",
     "test": "node --test \"server/test/*.test.ts\"",
-    "check": "tsc -p server && vue-tsc -p web --noEmit"
+    "check": "tsc -p server && vue-tsc -p web --noEmit",
+    "bundle": "vite build web && node scripts/bundle.mjs",
+    "desktop": "npm run bundle && electron desktop",
+    "dist:update": "npm run bundle && node scripts/package-update.mjs",
+    "publish": "node scripts/publish.mjs",
+    "dist": "npm run bundle && node scripts/dist.mjs"
   },
   "dependencies": {
     "@fastify/cookie": "^11.1.6",
@@ -26,11 +31,17 @@
     "@types/node": "^26.6.12",
     "@types/qrcode": "^1.5.6",
     "@vitejs/plugin-vue": "^6.1.2",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
     "qrcode": "^1.5.4",
     "typescript": "^6.0.3",
     "vite": "^8.4.6",
     "vue": "^3.5.48",
     "vue-router": "^5.7.7",
     "vue-tsc": "^3.4.4"
-  }
+  },
+  "author": "Wonvy",
+  "updates": "https://dl.shibappt.com/veilora",
+  "r2": "shiba/veilora"
 }

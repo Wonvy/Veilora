@@ -1,13 +1,13 @@
 :root {
-  --bg: #fff; --surface: #fff; --sunken: #f5f5f5; --ink: #1f1f1f; --muted: #6b6b6b; --line: #eee;
+  --bg: #fff; --surface: #fff; --tint: #f9f0e3; --sunken: #f8f4ec; --ink: #1f1d1a; --muted: #6b665d; --line: #eeebe5;
   --accent-soft: color-mix(in oklab, var(--accent) 11%, var(--surface));
   --bad: #b3261e; --good: #1f7a4d; --lift: 0 16px 48px #0003;
-  --fill: #333; --on-fill: #fff; --accent: #333; --side: 216px; --nav: 58px;
+  --fill: #695a3b; --on-fill: #fff; --accent: #695a3b; --side: 216px; --nav: 58px;
   color-scheme: light;
   font: 14px/1.55 system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
 }
 [data-theme="dark"] {
-  --bg: #161616; --surface: #1d1d1d; --sunken: #262626; --ink: #ededed; --muted: #a3a3a3; --line: #282828;
+  --bg: #1a1917; --surface: #22201d; --tint: #211f1b; --sunken: #2d2a26; --ink: #f0ece5; --muted: #aaa398; --line: #302d28;
   --accent-soft: color-mix(in oklab, var(--accent) 16%, var(--surface));
   --bad: #ff9d94; --good: #7fd3a5; --lift: 0 16px 48px #000a;
   color-scheme: dark;
@@ -120,3 +120,5 @@ dialog > .body { flex: 1 1 auto; padding: 6px 24px 18px; overflow-y: auto; overs
 .split { display: grid; grid-template-columns: 3fr 2fr; gap: 40px 64px; align-items: start; }
 @media (max-width: 900px) { .split { grid-template-columns: minmax(0, 1fr); } }
 .e-follow { --h: 215; } .e-wedding { --h: 350; } .e-appointment { --h: 180; } .e-pickup { --h: 145; } .e-return { --h: 20; }
+h1 a, .item a { color: var(--ink); }
+mark { color: inherit; background: hsl(44 95% 55% / .42); border-radius: 3px; box-shadow: 0 0 0 1px hsl(44 95% 55% / .42); }

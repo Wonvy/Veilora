@@ -6,7 +6,7 @@ import { app, boot, logoUrl, useAction } from '../../store'
 const { busy, run } = useAction()
 const f = reactive({ name: app.branding.name, color: app.branding.color })
 const save = () => run(async () => { await api('PUT', '/api/branding', f); await boot() }, t('saved'))
-const PRESETS = ['#333333', '#7a7a7a', '#2f4f7f', '#1f6673', '#2f6b4f', '#8a6a1f', '#b0563f', '#b04a62']
+const PRESETS = ['#695a3b', '#333333', '#2f4f7f', '#1f6673', '#2f6b4f', '#8a6a1f', '#b0563f', '#b04a62']
 function upload(e: Event) {
   const input = e.target as HTMLInputElement, file = input.files?.[0]
   input.value = ''

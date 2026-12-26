@@ -12,11 +12,14 @@ import { Goods, rules } from './goods.ts'
 import { Orders } from './orders.ts'
 import { importRows, readSheet, template, workbook } from './excel.ts'
 import { Remote } from './remote.ts'
+import { Updates } from './updates.ts'
 import { AppError, dateField, idField, imageType, now, obj, oneOf, str, today, type Obj } from './util.ts'
 
 const COOKIE = 'veilora_session'
 export const COLORS = ['red', 'orange', 'amber', 'green', 'teal', 'blue', 'pink', 'gray'] as const
-const VERSION = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version as string
+/** Filled in when the installer is built; running from source reads package.json. */
+declare const __VERSION__: string | undefined
+export const VERSION: string = typeof __VERSION__ === 'string' ? __VERSION__ : JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version
 const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 const RANK: Record<Role, number> = { sales: 0, manager: 1, owner: 2 }
 
@@ -36,6 +39,7 @@ export function buildApp(dataDir: string, opts: { port?: number; web?: string } 
   const orders = new Orders(store, customers, goods)
   const backups = new Backups(store, customers)
   const remote = new Remote(dataDir, opts.port ?? 5210)
+  const updates = new Updates(store, VERSION)
   const app = Fastify({ bodyLimit: 12 * 1024 * 1024 })
 
   app.register(cookie)
@@ -90,7 +94,7 @@ export function buildApp(dataDir: string, opts: { port?: number; web?: string } 
   const hasUsers = () => !!store.get('SELECT 1 FROM users LIMIT 1')
 
   const branding = () => ({
-    name: 'Veilora', color: '#333333', ...store.setting<Obj>('branding', {}),
+    name: 'Veilora', color: '#695a3b', ...store.setting<Obj>('branding', {}),
     logo: store.get("SELECT updated_at FROM assets WHERE key='logo'")?.updated_at ?? null,
   })
 
@@ -100,6 +104,7 @@ export function buildApp(dataDir: string, opts: { port?: number; web?: string } 
     return {
       version: VERSION, branding: branding(), user, needs_setup: !hasUsers(), can_setup: isLocal(req),
       languages: store.all('SELECT code,name,updated_at FROM languages ORDER BY code'),
+      ...(user?.role === 'owner' && updates.found && { update: updates.found.version }),
       ...(user && {
         sources: store.all('SELECT * FROM sources ORDER BY sort,id'), labels: store.all('SELECT * FROM labels ORDER BY kind,id'),
         users: user.role === 'sales' ? [] : store.all('SELECT id,name FROM users WHERE active=1 ORDER BY name'),
@@ -373,6 +378,23 @@ export function buildApp(dataDir: string, opts: { port?: number; web?: string } 
     store.audit(u.id, remote.config.enabled ? 'remote.on' : 'remote.off')
     return remote.info()
   })
+  app.get('/api/update', async (req) => (need(req, 'owner'), updates.info()))
+  app.put('/api/update', async (req) => {
+    need(req, 'owner')
+    store.setSetting('update_check', obj(req.body).auto === true)
+    return updates.info()
+  })
+  app.post('/api/update/check', async (req) => {
+    need(req, 'owner')
+    await updates.check()
+    return updates.info()
+  })
+  app.post('/api/update/install', async (req) => {
+    const u = need(req, 'owner')
+    updates.install()
+    store.audit(u.id, 'update.install', updates.found?.version)
+    return updates.info()
+  })
   app.get('/api/audit', async (req) => {
     need(req, 'owner')
     return store.all('SELECT a.id,a.action,a.target,a.created_at,u.name AS user_name FROM audit a LEFT JOIN users u ON u.id=a.user_id ORDER BY a.id DESC LIMIT 200')
@@ -425,5 +447,5 @@ export function buildApp(dataDir: string, opts: { port?: number; web?: string } 
     remote.stop()
     store.close()
   })
-  return { app, store, backups, remote }
+  return { app, store, backups, remote, updates }
 }

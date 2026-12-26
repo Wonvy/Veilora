@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { get } from '../api'
 import ProductForm from '../components/ProductForm.vue'
+import Mark from '../components/Mark.vue'
 import Icon from '../components/Icon.vue'
 import { money, TYPES } from '../goods'
 import { t } from '../i18n'
@@ -30,7 +31,7 @@ const filtered = computed(() => ['q', 'type', 'state', 'from', 'low'].some(val))
     <p v-if="error" class="note bad">{{ error }}</p>
     <ul v-if="data?.items.length" class="cards"><li v-for="p in data.items" :key="p.id"><RouterLink :to="`/products/${p.id}`" class="panel card">
       <img v-if="p.photo" :src="`/api/photos/${p.photo}`" alt="" loading="lazy" /><span v-else class="none"><Icon name="dress" /></span>
-      <span class="info"><b>{{ p.name }}</b><span class="small muted">{{ [p.code, p.size, p.color].filter(Boolean).join(' · ') || t(`ptype.${p.type}`) }}</span>
+      <span class="info"><b><Mark :text="p.name" :q="val('q')" :span="p.span" /></b><span class="small muted"><template v-if="p.code"><Mark :text="p.code" :q="val('q')" /><template v-if="p.size || p.color"> · </template></template>{{ [p.size, p.color].filter(Boolean).join(' · ') || (p.code ? '' : t(`ptype.${p.type}`)) }}</span>
         <span class="small num">{{ [p.rentable && `${t('mode.rent')} ${money(p.rent_price)}`, p.sellable && `${t('mode.sale')} ${money(p.sale_price)}`].filter(Boolean).join(' · ') }}</span>
         <span class="tags"><span v-if="p.kind === 'single' && !p.qty" class="chip c-gray">{{ t('pstate.sold') }}</span><span v-else-if="p.state !== 'active'" class="chip" :class="p.state === 'maintenance' ? 'c-amber' : 'c-gray'">{{ t(`pstate.${p.state}`) }}</span>
           <span v-if="p.kind === 'stock'" class="chip" :class="p.qty <= p.low_stock ? 'c-red' : 'c-blue'">{{ t('order.stock_n', { n: p.qty }) }}</span></span></span></RouterLink></li></ul>

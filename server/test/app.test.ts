@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import ExcelJS from 'exceljs'
 import { buildApp } from '../src/app.ts'
-import { keyMatch, nameKey } from '../src/pinyin.ts'
+import { keyMatch, nameKey, nameSpan } from '../src/pinyin.ts'
 import { parseDate, today } from '../src/util.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'veilora-'))
@@ -39,6 +39,16 @@ before(async () => {
   bob = await login('bob')
 })
 after(async () => { await app.close(); rmSync(dir, { recursive: true, force: true }) })
+
+test('search results say which part matched', async () => {
+  const marked = (name: string, q: string) => { const s = nameSpan(name, q); return s && name.slice(...s) }
+  for (const [name, q, want] of [['张小美', 'zxm', '张小美'], ['张小美', 'xm', '小美'], ['张小美', 'zhangx', '张小'], ['单雪', 'chan', '单'], ['Anna 李', 'annali', 'Anna 李'],
+    ['Anna Lee', 'le', 'Le'], ['李 Anna', 'ann', 'Ann'], ['𠮷田雪', 'x', '雪'], ['张小美', '138', undefined], ['张小美', '小', undefined], ['', 'a', undefined]] as const) assert.equal(marked(name, q), want, `${name} ${q}`)
+  await add({ name: '高亮测试', phone: '13977776666' })
+  const r = (await call('GET', '/api/customers?q=glcs', undefined, { cookie: owner })).json.items[0]
+  assert.deepEqual(r.span, [0, 4])
+  assert.equal(r.phone, '13977776666')
+})
 
 test('pinyin matching', () => {
   const k = nameKey('张小美')

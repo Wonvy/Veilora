@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { t } from '../i18n'
-const TOPICS = ['start', 'add', 'search', 'follow', 'labels', 'calendar', 'visit', 'goods', 'order', 'money', 'referral', 'reward', 'import', 'mobile', 'remote', 'users', 'brand', 'language', 'backup', 'problems']
+const TOPICS = ['start', 'add', 'search', 'follow', 'labels', 'calendar', 'visit', 'goods', 'order', 'money', 'referral', 'reward', 'import', 'mobile', 'remote', 'users', 'brand', 'language', 'backup', 'update', 'problems']
 const route = useRoute()
 const q = ref('')
 const shown = computed(() => TOPICS.map((id) => ({ id, title: t(`help.${id}.title`), body: t(`help.${id}.body`) })).filter((x) => (x.title + x.body).toLowerCase().includes(q.value.trim().toLowerCase())))
