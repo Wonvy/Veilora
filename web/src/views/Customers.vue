@@ -62,16 +62,18 @@ const pick = (e: Event) => (e.target as HTMLSelectElement).value
 .total { font-weight: 400; font-size: 16px; }
 .filters { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; }
 .filters select { width: auto; max-width: 170px; }
-.tag { border: 0; border-radius: 8px; padding: 3px; background: none; }
+.tag { border: 0; border-radius: var(--r); padding: 3px; background: none; }
 .tag.on { background: var(--sunken); } .tag.on .chip { color: var(--ink); font-weight: 600; }
 .fold-btn, .phone { display: none; }
 tbody tr { cursor: pointer; }
-tbody tr:hover { background: var(--sunken); }
+@media (hover: hover) { tbody tr:hover { background: var(--sunken); } }
 .name { font-weight: 600; color: var(--ink); }
 .line { display: block; }
 td:not(:first-child), th { white-space: nowrap; }
 .filters .check { align-items: center; } .filters .check input { margin: 0; }
 .pager { justify-content: center; }
+/* The table is too wide for an upright tablet. */
+@media (max-width: 1100px) { [data-touch] .desk { display: none; } [data-touch] .phone { display: block; } }
 @media (max-width: 760px) {
   .desk { display: none; } .phone { display: block; } .fold-btn { display: inline-flex; }
   .filters { display: none; } .filters.open { display: flex; }

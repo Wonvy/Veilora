@@ -6,7 +6,7 @@ import { get } from '../api'
 import Chips from '../components/Chips.vue'
 import Picker from '../components/Picker.vue'
 import { locale, t } from '../i18n'
-import { dark, useLoad } from '../store'
+import { dark, touching, useLoad } from '../store'
 interface N { id: number; name: string; open: boolean; stage: string | null; referrals: number; won: number }
 interface E { a: number; b: number; type: string }
 const route = useRoute(), router = useRouter()
@@ -40,9 +40,9 @@ async function draw(force = false) {
       edges: d.edges.map((e, i) => ({ id: `e${i}`, source: String(e.a), target: String(e.b), data: { type: e.type } })),
     },
     node: { type: 'circle', style: {
-      size: (n: any) => Math.min(64, 26 + n.data.referrals * 7), fill: (n: any) => (n.data.referrals ? brand : surface),
+      size: (n: any) => Math.min(68, (touching.value ? 38 : 26) + n.data.referrals * 7), fill: (n: any) => (n.data.referrals ? brand : surface),
       stroke: (n: any) => (n.data.id === focus.value ? ink : n.data.open ? brand : muted), lineWidth: (n: any) => (n.data.id === focus.value ? 4 : 1.5),
-      lineDash: (n: any) => (n.data.open ? 0 : [3, 3]) as any, labelText: (n: any) => n.data.name, labelFill: ink, labelFontSize: 13, labelPlacement: 'bottom', labelBackground: true, labelBackgroundFill: surface, labelBackgroundOpacity: 0.8, cursor: 'pointer',
+      lineDash: (n: any) => (n.data.open ? 0 : [3, 3]) as any, labelText: (n: any) => n.data.name, labelFill: ink, labelFontSize: touching.value ? 15 : 13, labelPlacement: 'bottom', labelBackground: true, labelBackgroundFill: surface, labelBackgroundOpacity: 0.8, cursor: 'pointer',
     } },
     edge: { type: 'line', style: {
       stroke: (e: any) => EDGE[e.data.type] || muted, lineWidth: (e: any) => (e.data.type === 'referral' ? 1.6 : 1.4), endArrow: (e: any) => e.data.type === 'referral',
@@ -58,7 +58,7 @@ async function draw(force = false) {
 }
 onMounted(() => draw())
 watch(data, () => draw())
-watch([dark, locale], () => { clearTimeout(timer); timer = window.setTimeout(() => draw(true), 50) })
+watch([dark, locale, touching], () => { clearTimeout(timer); timer = window.setTimeout(() => draw(true), 50) })
 watch(focus, () => route.path === '/graph' && load())
 onUnmounted(() => { clearTimeout(timer); graph?.destroy(); graph = null })
 const go = (id?: number) => router.push({ path: '/graph', query: id ? { focus: id } : {} })
@@ -87,7 +87,7 @@ const go = (id?: number) => router.push({ path: '/graph', query: id ? { focus: i
 .legend { position: absolute; left: 0; top: 12px; pointer-events: none; }
 .legend li { display: flex; gap: 8px; align-items: center; }
 .legend i { width: 22px; }
-.card { position: absolute; right: 14px; bottom: 14px; width: 270px; padding: 16px; border-radius: 12px; background: var(--surface); display: grid; gap: 8px; box-shadow: var(--lift); }
+.card { position: absolute; right: 14px; bottom: 14px; width: 270px; padding: 16px; border-radius: var(--r-l); background: var(--surface); display: grid; gap: 8px; box-shadow: var(--lift); }
 @media (max-width: 760px) {
   .graph-page { height: calc(100dvh - 59px - var(--nav) - env(safe-area-inset-bottom)); padding: 10px 12px; }
   .bar h1 { display: none; } .find { max-width: none; margin: 0; }

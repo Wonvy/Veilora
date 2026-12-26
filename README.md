@@ -61,7 +61,7 @@ npm run build        # 编译界面，随后会被编进服务端
 ### 发布新版本
 
 1. 改 `package.json` 的 `version`，把更新说明写进 `RELEASE_NOTES.md`，提交并推送。
-2. 推送版本标签，GitHub Actions 会自动生成 Windows 和 Mac 的文件，放到仓库的 Releases：
+2. 推送版本标签，GitHub Actions 会自动生成 Windows 和 Mac 的文件，放到仓库的 Releases，每个系统的文件做好一个放一个：
 
    ```
    git tag v0.2.0

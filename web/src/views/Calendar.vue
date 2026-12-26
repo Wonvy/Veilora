@@ -22,6 +22,15 @@ const picked = ref(iso(new Date()))
 watch(month, (m) => { if (route.path !== '/calendar') return; load(); if (!picked.value.startsWith(m)) picked.value = `${m}-01` })
 const on = (d: string) => data.value?.events.filter((e) => e.date === d) ?? []
 const go = (n: number) => { const [y, m] = month.value.split('-').map(Number); router.replace({ query: { m: iso(new Date(y, m - 1 + n, 1)).slice(0, 7) } }) }
+let from: Touch | null = null
+const down = (e: TouchEvent) => { from = e.touches.length === 1 ? e.touches[0] : null }
+/** A sideways swipe turns the month like a page. */
+const up = (e: TouchEvent) => {
+  if (!from) return
+  const x = e.changedTouches[0].clientX - from.clientX, y = e.changedTouches[0].clientY - from.clientY
+  from = null
+  if (Math.abs(x) > 60 && Math.abs(x) > 2 * Math.abs(y)) go(x < 0 ? 1 : -1)
+}
 const now = () => { picked.value = iso(new Date()); router.replace({ query: {} }) }
 </script>
 <template>
@@ -29,7 +38,7 @@ const now = () => { picked.value = iso(new Date()); router.replace({ query: {} }
     <div class="row between"><h1>{{ monthLabel(`${month}-01`) }}</h1>
       <div class="row"><button class="btn" @click="now">{{ t('today') }}</button><button class="btn" :aria-label="t('prev')" @click="go(-1)"><Icon name="back" /></button><button class="btn" :aria-label="t('next')" @click="go(1)"><Icon name="next" /></button></div></div>
     <p v-if="error" class="note bad">{{ error }}</p>
-    <div class="cal panel">
+    <div class="cal panel" @touchstart.passive="down" @touchend.passive="up" @touchcancel="from = null">
       <span v-for="d in days.slice(0, 7)" :key="d" class="wd small muted">{{ weekday(d) }}</span>
       <button v-for="d in days" :key="d" class="day" :class="{ out: !d.startsWith(month), today: d === data?.today, on: d === picked }" :aria-label="`${dayLabel(d)} ${on(d).length}`" @click="picked = d">
         <span class="n num">{{ +d.slice(8) }}</span>
@@ -48,7 +57,7 @@ const now = () => { picked.value = iso(new Date()); router.replace({ query: {} }
 .cal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
 .wd { text-align: center; padding: 8px 0; }
 .day { display: flex; flex-direction: column; align-items: stretch; gap: 3px; min-height: 104px; padding: 6px; border: 0; border-top: 1px solid var(--line); background: none; text-align: left; }
-.day:hover { background: var(--sunken); }
+@media (hover: hover) { .day:hover { background: var(--sunken); } }
 .day:focus-visible { outline-offset: -2px; }
 .day.on { background: var(--sunken); }
 .out .n { opacity: .4; }

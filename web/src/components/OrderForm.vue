@@ -97,6 +97,6 @@ async function save() {
 .lines li { display: flex; gap: 12px; padding: 10px 0; }
 .mini { gap: 6px; } .edit { flex-wrap: nowrap; } .edit select { width: 96px; flex: none; } .qty { width: 76px; flex: none; }
 .find { margin-top: 10px; } .hint { margin-top: 6px; }
-.hits { box-shadow: 0 6px 24px #0002; border-radius: 8px; margin-top: 6px; max-height: 290px; overflow: auto; } .hits .item { padding: 8px 12px; }
+.hits { box-shadow: 0 6px 24px #0002; border-radius: var(--r); margin-top: 6px; max-height: 290px; overflow: auto; } .hits .item { padding: 8px 12px; }
 @media (max-width: 520px) { .dates { grid-template-columns: 1fr 1fr; } .dates > :first-child { grid-column: 1 / -1; } }
 </style>

@@ -2,7 +2,7 @@
 import { reactive } from 'vue'
 import { post } from '../../api'
 import { languages, loadLocale, locale, t } from '../../i18n'
-import { boot, setTheme, theme, toast, useAction, type Theme } from '../../store'
+import { boot, setTheme, setTouch, theme, toast, touch, useAction, type Theme, type Touch } from '../../store'
 const { busy, run } = useAction()
 const f = reactive({ current: '', password: '', again: '' })
 async function save() {
@@ -15,6 +15,8 @@ const logout = () => run(async () => { await post('/api/logout'); await boot() }
   <section class="panel pad grid2">
     <label class="field"><span>{{ t('set.theme') }}</span><select :value="theme" @change="setTheme(($event.target as HTMLSelectElement).value as Theme)"><option v-for="x in ['system', 'light', 'dark']" :key="x" :value="x">{{ t(`theme.${x}`) }}</option></select></label>
     <label class="field"><span>{{ t('set.language') }}</span><select :value="locale" @change="loadLocale(($event.target as HTMLSelectElement).value)"><option v-for="l in languages" :key="l.code" :value="l.code">{{ l.name }}</option></select></label>
+    <label class="field"><span>{{ t('set.touch') }}</span><select :value="touch" @change="setTouch(($event.target as HTMLSelectElement).value as Touch)"><option v-for="x in ['auto', 'on', 'off']" :key="x" :value="x">{{ t(`touch.${x}`) }}</option></select></label>
+    <p class="small muted wide">{{ t('touch.note') }}</p>
   </section>
   <form class="panel pad stack" @submit.prevent="save"><h2>{{ t('me.password') }}</h2>
     <label class="field"><span>{{ t('me.current') }}</span><input v-model="f.current" class="input" type="password" required autocomplete="current-password" /></label>

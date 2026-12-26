@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { t } from '../i18n'
+import { app } from '../store'
 const TOPICS = ['start', 'add', 'search', 'follow', 'labels', 'calendar', 'visit', 'goods', 'order', 'money', 'referral', 'reward', 'import', 'mobile', 'remote', 'users', 'brand', 'language', 'backup', 'update', 'problems']
-const route = useRoute()
+const route = useRoute(), router = useRouter()
+const guide = async () => { await router.push('/'); app.toured = false }
 const q = ref('')
 const shown = computed(() => TOPICS.map((id) => ({ id, title: t(`help.${id}.title`), body: t(`help.${id}.body`) })).filter((x) => (x.title + x.body).toLowerCase().includes(q.value.trim().toLowerCase())))
 /** Numbered lines become one ordered list, "- " lines a bullet list, anything else a paragraph. */
@@ -22,7 +24,7 @@ const jump = (id: string) => document.getElementById(id)?.scrollIntoView({ behav
 </script>
 <template>
   <div class="page">
-    <div class="row between"><h1>{{ t('nav.help') }}</h1><input v-model="q" class="input find" type="search" :placeholder="t('help.find')" /></div>
+    <div class="row between"><h1>{{ t('nav.help') }}</h1><button class="btn" @click="guide">{{ t('tour.again') }}</button><input v-model="q" class="input find" type="search" :placeholder="t('help.find')" /></div>
     <div class="cols"><nav class="toc"><button v-for="x in shown" :key="x.id" class="btn bare" @click="jump(x.id)">{{ x.title }}</button></nav>
       <div class="stack"><article v-for="x in shown" :id="x.id" :key="x.id" class="panel pad"><h2>{{ x.title }}</h2>
         <template v-for="(b, i) in blocks(x.body)" :key="i"><p v-if="b.tag === 'p'">{{ b.lines[0] }}</p><component :is="b.tag" v-else><li v-for="l in b.lines" :key="l">{{ l }}</li></component></template></article>
@@ -30,7 +32,8 @@ const jump = (id: string) => document.getElementById(id)?.scrollIntoView({ behav
   </div>
 </template>
 <style scoped>
-.find { max-width: 280px; }
+.find { max-width: 280px; margin-left: auto; }
+.row.between { justify-content: flex-start; }
 .cols { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 40px; align-items: start; }
 .toc { position: sticky; top: 84px; display: grid; }
 .toc .btn { justify-content: flex-start; white-space: normal; text-align: left; color: var(--muted); }

@@ -40,3 +40,18 @@ test('someone on the shop Wi-Fi gets nothing without signing in', async () => {
     assert.equal((await app.inject({ url: '/api/customers', remoteAddress, headers: { ...guest.headers, cookie: own } })).json().total, 1)
   }
 })
+
+test('each person is shown around once', async () => {
+  const local = { host: 'localhost:5210' }
+  const enter = async (username: string, password: string) => {
+    const r = await app.inject({ method: 'POST', url: '/api/login', payload: { username, password }, headers: local })
+    return { ...local, cookie: String(r.headers['set-cookie']).split(';')[0] }
+  }
+  const toured = async (headers: Record<string, string>) => (await app.inject({ url: '/api/boot', headers })).json().toured
+  const boss = await enter('boss', 'test-only-password')
+  assert.equal(await toured(boss), false)
+  assert.equal((await app.inject({ method: 'POST', url: '/api/me/toured', headers: boss })).statusCode, 200)
+  assert.equal(await toured(boss), true)
+  assert.equal((await app.inject({ method: 'POST', url: '/api/users', payload: { username: 'guide', name: 'g', role: 'sales', password: 'test-only-password' }, headers: boss })).statusCode, 200)
+  assert.equal(await toured(await enter('guide', 'test-only-password')), false)
+})

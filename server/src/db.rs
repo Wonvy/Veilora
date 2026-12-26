@@ -98,6 +98,11 @@ impl Store {
                 Ok(())
             })?;
         }
+        // Staff from before there was an introduction know their way around.
+        if self.setting("toured")?.is_null() {
+            let ids: Vec<i64> = self.all("SELECT id FROM users", p![])?.iter().map(|u| u.i("id")).collect();
+            self.set_setting("toured", &serde_json::json!(ids))?;
+        }
         Ok(())
     }
 
@@ -191,6 +196,18 @@ impl Store {
     }
     pub fn set_setting(&self, key: &str, value: &Value) -> Res<()> {
         self.run("INSERT INTO settings VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", p![key, value.to_string()])?;
+        Ok(())
+    }
+    /// Who has already seen the introduction.
+    pub fn toured(&self) -> Res<Vec<i64>> {
+        Ok(serde_json::from_value(self.setting("toured")?).unwrap_or_default())
+    }
+    pub fn set_toured(&self, user: i64) -> Res<()> {
+        let mut ids = self.toured()?;
+        if !ids.contains(&user) {
+            ids.push(user);
+            self.set_setting("toured", &serde_json::json!(ids))?;
+        }
         Ok(())
     }
     pub fn audit(&self, user: Option<i64>, action: &str, target: &str) -> Res<()> {

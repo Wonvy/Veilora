@@ -237,7 +237,16 @@ fn new_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         }
     };
     let (a, b, c) = (app.clone(), app.clone(), app.clone());
-    let w = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(address))
+    let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(address));
+    #[cfg(windows)]
+    let builder = builder.decorations(false).shadow(true).initialization_script(include_str!("frame.js"));
+    // Lets a test look inside the window; not part of released programs.
+    #[cfg(all(windows, debug_assertions))]
+    let builder = match std::env::var("VEILORA_WEBVIEW_ARGS") {
+        Ok(args) => builder.additional_browser_args(&args),
+        Err(_) => builder,
+    };
+    let w = builder
         .title("Veilora").inner_size(1280.0, 840.0).min_inner_size(380.0, 520.0).center()
         .data_directory(s.home.join("webview")).zoom_hotkeys_enabled(true).disable_drag_drop_handler()
         .on_new_window(move |url, _| {

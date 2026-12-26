@@ -93,6 +93,7 @@ pub static ROUTES: &[Route] = &[
         Ok(ok(()).header("Set-Cookie", format!("{COOKIE}=; Max-Age=0; Path=/; HttpOnly; SameSite=Strict")))
     }),
     route("POST", "/api/me/password", SALES, change_password),
+    route("POST", "/api/me/toured", SALES, |a, r| a.db().set_toured(r.me()?.id).map(ok)),
     // ---- users ----
     route("GET", "/api/users", OWNER, |a, _| {
         Ok(json!(a.db().all("SELECT id,username,name,role,active,created_at,(SELECT COUNT(*) FROM sessions s WHERE s.user_id=users.id AND expires_at>?) AS devices FROM users ORDER BY active DESC,id", p![now()])?).into())
@@ -362,6 +363,7 @@ fn boot(a: &App, r: &Request) -> Res<Reply> {
         "languages": s.all("SELECT code,name,updated_at FROM languages ORDER BY code", p![])?,
     });
     if let Some(u) = &r.user {
+        b["toured"] = s.toured()?.contains(&u.id).into();
         b["sources"] = json!(s.all("SELECT * FROM sources ORDER BY sort,id", p![])?);
         b["labels"] = json!(s.all("SELECT * FROM labels ORDER BY kind,id", p![])?);
         b["users"] = if u.sales() { json!([]) } else { json!(s.all("SELECT id,name FROM users WHERE active=1 ORDER BY name", p![])?) };

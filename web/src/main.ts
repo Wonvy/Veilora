@@ -28,5 +28,6 @@ router.beforeEach((to) => {
   const tab = String(to.params.tab ?? '')
   if (app.user && ((to.path === '/rewards' && !isManager()) || (['data', 'lists'].includes(tab) && !isManager()) || (['users', 'rental', 'brand', 'languages', 'backup', 'update', 'audit'].includes(tab) && !isOwner()))) return '/settings'
 })
+addEventListener('contextmenu', (e) => { if (!(e.target as Element).closest?.('input, textarea')) e.preventDefault() })
 setLogoutHandler(() => (app.user = null))
 boot().then(() => createApp(App).use(router).mount('#app'))

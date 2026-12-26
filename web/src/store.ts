@@ -7,7 +7,7 @@ export interface Source { id: number; code: string | null; name: string; is_refe
 export type Role = 'owner' | 'manager' | 'sales'
 
 export const app = reactive({
-  ready: false, failed: '', version: '', update: '', needs_setup: false, can_setup: false,
+  ready: false, failed: '', fresh: false, toured: true, version: '', update: '', needs_setup: false, can_setup: false,
   branding: { name: 'Veilora', color: '#695a3b', logo: null as string | null },
   user: null as { id: number; username: string; name: string; role: Role } | null,
   sources: [] as Source[], labels: [] as Label[], users: [] as { id: number; name: string }[],
@@ -48,8 +48,8 @@ function readable(c: Rgb, bg: Rgb, target: Rgb, min: number): Rgb {
 }
 
 /** Any theme color has to work on both light and dark pages, so buttons and text get their own adjusted shade. */
-function applyBrand() {
-  const { color, name } = app.branding
+export function applyBrand(color = app.branding.color) {
+  const { name } = app.branding
   const c = rgb(color), surface = dark.value ? mix(rgb('#1d1d1d'), c, 0.07) : rgb('#ffffff'), far = dark.value ? rgb('#ffffff') : rgb('#000000')
   const gray = Math.max(...c) - Math.min(...c) < 16
   const fill = dark.value && gray ? rgb('#e4e4e4') : readable(c, surface, far, 1.8)
@@ -80,6 +80,32 @@ export function setTheme(v: Theme) {
   applyBrand()
 }
 media.addEventListener('change', () => theme.value === 'system' && setTheme('system'))
+
+export type Touch = 'auto' | 'on' | 'off'
+const finger = matchMedia('(pointer: coarse)')
+const root = document.documentElement
+export const touch = ref<Touch>((localStorage.getItem('touch') as Touch) ?? 'auto')
+/** Larger controls for tablets and touch screens. */
+export const touching = ref(root.hasAttribute('data-touch'))
+export function setTouch(v: Touch) {
+  touch.value = v
+  if (v === 'auto') localStorage.removeItem('touch')
+  else localStorage.setItem('touch', v)
+  touching.value = v === 'on' || (v === 'auto' && finger.matches)
+  root.toggleAttribute('data-touch', touching.value)
+}
+finger.addEventListener('change', () => touch.value === 'auto' && setTouch('auto'))
+
+// The on-screen keyboard covers the page without resizing it, so dialogs follow the part still visible.
+const seen = window.visualViewport
+const fit = () => {
+  if (!seen || seen.scale > 1.01) return
+  root.style.setProperty('--seen', `${seen.height}px`)
+  root.style.setProperty('--seen-top', `${seen.offsetTop}px`)
+}
+seen?.addEventListener('resize', fit)
+seen?.addEventListener('scroll', fit)
+fit()
 
 export const toasts = reactive<{ id: number; text: string; bad: boolean }[]>([])
 let seq = 0

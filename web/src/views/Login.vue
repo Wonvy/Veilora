@@ -10,9 +10,11 @@ async function go() {
   error.value = ''
   if (app.needs_setup && f.password !== f.again) { error.value = t('login.mismatch'); return }
   busy.value = true
+  const first = app.needs_setup
   try {
-    await post(app.needs_setup ? '/api/setup' : '/api/login', f)
+    await post(first ? '/api/setup' : '/api/login', f)
     await boot()
+    app.fresh = first && !!app.user
   } catch (e) { error.value = errorText(e) } finally { busy.value = false }
 }
 </script>

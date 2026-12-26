@@ -5,6 +5,7 @@ import { api, get, post } from '../api'
 import AppointmentForm from '../components/AppointmentForm.vue'
 import Chips from '../components/Chips.vue'
 import CustomerForm from '../components/CustomerForm.vue'
+import Copy from '../components/Copy.vue'
 import Icon from '../components/Icon.vue'
 import Modal from '../components/Modal.vue'
 import Picker from '../components/Picker.vue'
@@ -62,8 +63,8 @@ async function restore() { if (await run(() => post(`${url}/restore`), t('saved'
         </div>
         <div class="stack">
           <section class="panel pad"><dl>
-            <dt>{{ t('f.phone') }}</dt><dd class="num">{{ phone || '—' }} <button v-if="c.phone_masked && !shown" class="btn bare small" @click="reveal">{{ t('customer.reveal') }}</button></dd>
-            <dt>{{ t('f.wechat') }}</dt><dd>{{ c.wechat || '—' }}</dd>
+            <dt>{{ t('f.phone') }}</dt><dd class="num">{{ phone || '—' }}<Copy v-if="phone && (!c.phone_masked || shown)" :text="phone" /> <button v-if="c.phone_masked && !shown" class="btn bare small" @click="reveal">{{ t('customer.reveal') }}</button></dd>
+            <dt>{{ t('f.wechat') }}</dt><dd>{{ c.wechat || '—' }}<Copy v-if="c.wechat" :text="c.wechat" /></dd>
             <dt>{{ t('f.partner_name') }}</dt><dd>{{ c.partner_name || '—' }}</dd>
             <dt>{{ t('f.wedding_date') }}</dt><dd>{{ date(c.wedding_date) || '—' }}</dd>
             <dt>{{ t('f.next_follow_at') }}</dt><dd>{{ date(c.next_follow_at) || '—' }}</dd>
@@ -99,7 +100,8 @@ async function restore() { if (await run(() => post(`${url}/restore`), t('saved'
 dl { display: grid; grid-template-columns: auto 1fr; gap: 9px 18px; }
 dt { color: var(--muted); }
 dd { text-align: right; overflow-wrap: anywhere; }
-dd .btn { min-height: 0; padding: 0 4px; color: var(--accent); }
+dd .btn { color: var(--accent); }
+html:not([data-touch]) dd .btn { min-height: 0; padding: 0 4px; }
 .text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .notes { margin-top: 18px; }
 .log { padding: 12px 0; } .visit { flex-wrap: wrap; }
