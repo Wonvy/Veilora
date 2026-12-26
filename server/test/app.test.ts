@@ -4,12 +4,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import ExcelJS from 'exceljs'
-import { buildApp } from '../src/app.ts'
-import { keyMatch, nameKey, nameSpan } from '../src/pinyin.ts'
-import { parseDate, today } from '../src/util.ts'
+import { startServer, today } from './host.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'veilora-'))
-const { app, store, backups, remote } = buildApp(dir)
+const { app, store, backups, remote } = await startServer(dir)
 const PW = 'test-only-password'
 let owner = '', ann = '', bob = ''
 
@@ -41,29 +39,10 @@ before(async () => {
 after(async () => { await app.close(); rmSync(dir, { recursive: true, force: true }) })
 
 test('search results say which part matched', async () => {
-  const marked = (name: string, q: string) => { const s = nameSpan(name, q); return s && name.slice(...s) }
-  for (const [name, q, want] of [['张小美', 'zxm', '张小美'], ['张小美', 'xm', '小美'], ['张小美', 'zhangx', '张小'], ['单雪', 'chan', '单'], ['Anna 李', 'annali', 'Anna 李'],
-    ['Anna Lee', 'le', 'Le'], ['李 Anna', 'ann', 'Ann'], ['𠮷田雪', 'x', '雪'], ['张小美', '138', undefined], ['张小美', '小', undefined], ['', 'a', undefined]] as const) assert.equal(marked(name, q), want, `${name} ${q}`)
   await add({ name: '高亮测试', phone: '13977776666' })
   const r = (await call('GET', '/api/customers?q=glcs', undefined, { cookie: owner })).json.items[0]
   assert.deepEqual(r.span, [0, 4])
   assert.equal(r.phone, '13977776666')
-})
-
-test('pinyin matching', () => {
-  const k = nameKey('张小美')
-  for (const q of ['zxm', 'zhangxm', 'zhangxiaomei', 'zhxm', 'xm', 'xiaom', 'z']) assert.ok(keyMatch(k, q), q)
-  for (const q of ['zmx', 'zxmm', 'hang', 'zhangm']) assert.ok(!keyMatch(k, q), q)
-  assert.ok(keyMatch(nameKey('单雪'), 'sx') && keyMatch(nameKey('曾丽'), 'zengl') && keyMatch(nameKey('吕娜'), 'lvn'))
-  assert.ok(keyMatch(nameKey('Anna Lee'), 'al') && keyMatch(nameKey('Anna 李'), 'annali'))
-})
-
-test('dates', () => {
-  assert.equal(parseDate('2027年5月1日'), '2027-05-01')
-  assert.equal(parseDate('2027/5/1'), '2027-05-01')
-  assert.equal(parseDate('46508'), '2027-05-01')
-  assert.equal(parseDate('2027-02-30'), null)
-  assert.equal(parseDate('五月'), null)
 })
 
 test('search by initials, phone tail, wechat, partner; wildcards are literal', async () => {
@@ -175,11 +154,11 @@ test('branding and languages', async () => {
 test('tunnel traffic is never treated as this computer', async () => {
   const headers = { 'cf-connecting-ip': '203.0.113.5', host: 'shop.example.com' }
   assert.equal((await call('GET', '/api/boot', undefined, { headers })).status, 403)
-  remote.config.enabled = true
+  await remote.enable(true)
   assert.equal((await call('GET', '/api/boot', undefined, { headers })).json.can_setup, false)
   assert.match((await call('POST', '/api/login', { username: 'boss', password: PW }, { headers })).setCookie, /Secure/)
   assert.equal((await call('POST', '/api/logout', {}, { headers: { origin: 'https://evil.example' } })).json.code, 'bad_origin')
-  remote.config.enabled = false
+  await remote.enable(false)
 })
 
 test('login lockout', async () => {

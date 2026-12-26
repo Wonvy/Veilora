@@ -1,0 +1,453 @@
+//! Every address the server answers, and who may use it.
+use std::path::Path;
+use std::sync::{Mutex, MutexGuard};
+
+use serde_json::{Value, json};
+
+use crate::auth::{self, Auth, ROLES, Role, SESSION_DAYS, check_password, hash_password, verify_password};
+use crate::db::Store;
+use crate::http::{Content, Reply, Request};
+use crate::remote::Remote;
+use crate::updates::Updates;
+use crate::util::*;
+use crate::{VERSION, backup, customers, excel, goods, orders, p};
+
+pub const COOKIE: &str = "veilora_session";
+const COLORS: [&str; 8] = ["red", "orange", "amber", "green", "teal", "blue", "pink", "gray"];
+const XLSX: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+
+pub struct App {
+    store: Mutex<Store>,
+    auth: Auth,
+    pub remote: Remote,
+    pub updates: Updates,
+    port: u16,
+}
+
+impl App {
+    pub fn new(data: &Path, port: u16, shell: bool) -> Res<Self> {
+        Ok(App { store: Mutex::new(Store::new(data)?), auth: Auth::default(), remote: Remote::new(data, port), updates: Updates::new(shell), port })
+    }
+    /// The database, one user at a time. A crash while it was held has already been undone by the transaction.
+    pub fn db(&self) -> MutexGuard<'_, Store> {
+        self.store.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    /// Regular work: backups and the daily look for updates.
+    pub fn tick(&self) {
+        let due = {
+            let s = self.db();
+            if let Err(e) = backup::tick(&s) {
+                eprintln!("backup: {}", e.cause);
+            }
+            self.updates.due(&s).unwrap_or(false)
+        };
+        if due {
+            let _ = check_updates(self);
+        }
+    }
+    pub fn stop(&self) -> ! {
+        self.remote.stop();
+        // Waits for whoever is still writing, then closes the file properly.
+        let _ = self.db().close();
+        std::process::exit(0)
+    }
+    #[doc(hidden)]
+    pub fn backup_now(&self) -> Res {
+        backup::create(&self.db(), "")
+    }
+}
+
+type Run = fn(&App, &Request) -> Res<Reply>;
+pub struct Route {
+    pub method: &'static str,
+    pub path: &'static str,
+    /// The least a user must be. None is open to everyone on the network.
+    pub role: Option<Role>,
+    /// Most bytes that may be sent.
+    pub limit: usize,
+    pub run: Run,
+}
+const MB: usize = 1024 * 1024;
+const fn route(method: &'static str, path: &'static str, role: Option<Role>, run: Run) -> Route {
+    Route { method, path, role, limit: 12 * MB, run }
+}
+const OPEN: Option<Role> = None;
+const SALES: Option<Role> = Some(Role::Sales);
+const MANAGER: Option<Role> = Some(Role::Manager);
+const OWNER: Option<Role> = Some(Role::Owner);
+
+fn ok(_: ()) -> Reply {
+    json!({ "ok": true }).into()
+}
+fn file(name: &str, mime: &str, bytes: Vec<u8>) -> Reply {
+    Reply::new(mime, bytes).download(name)
+}
+
+pub static ROUTES: &[Route] = &[
+    // ---- session ----
+    route("GET", "/api/boot", OPEN, boot),
+    route("POST", "/api/setup", OPEN, setup),
+    route("POST", "/api/login", OPEN, login),
+    route("POST", "/api/logout", OPEN, |a, r| {
+        auth::logout(&a.db(), &r.token)?;
+        Ok(ok(()).header("Set-Cookie", format!("{COOKIE}=; Max-Age=0; Path=/; HttpOnly; SameSite=Strict")))
+    }),
+    route("POST", "/api/me/password", SALES, change_password),
+    // ---- users ----
+    route("GET", "/api/users", OWNER, |a, _| {
+        Ok(json!(a.db().all("SELECT id,username,name,role,active,created_at,(SELECT COUNT(*) FROM sessions s WHERE s.user_id=users.id AND expires_at>?) AS devices FROM users ORDER BY active DESC,id", p![now()])?).into())
+    }),
+    route("POST", "/api/users", OWNER, create_user),
+    route("PATCH", "/api/users/:id", OWNER, update_user),
+    route("POST", "/api/users/:id/kick", OWNER, |a, r| {
+        let s = a.db();
+        auth::kick(&s, r.id()?, &r.token)?;
+        s.audit(Some(r.me()?.id), "user.kick", r.param("id")).map(ok)
+    }),
+    // ---- sources and labels ----
+    route("POST", "/api/sources", MANAGER, |a, r| {
+        let b = obj(&r.body)?;
+        let id = a.db().insert("INSERT INTO sources (name,is_referral,sort) VALUES (?,?,50)", p![required(b, "name", 30)?, b.truthy("is_referral")])?;
+        Ok(json!({ "id": id }).into())
+    }),
+    route("PATCH", "/api/sources/:id", MANAGER, |a, r| {
+        let (b, db) = (obj(&r.body)?, a.db());
+        let s = db.get("SELECT * FROM sources WHERE id=?", p![r.id()?])?.ok_or_else(not_found)?;
+        let b = merged(&s, b);
+        let name = required(&b, "name", 30)?;
+        // A renamed built-in source loses its code, so the interface stops translating it.
+        let code = s.opt("code").filter(|_| name == s.s("name"));
+        db.run("UPDATE sources SET name=?,code=?,active=? WHERE id=?", p![name, code, b.truthy("active"), s.i("id")])?;
+        Ok(ok(()))
+    }),
+    route("POST", "/api/labels", MANAGER, |a, r| {
+        let b = obj(&r.body)?;
+        let id = a.db().insert("INSERT INTO labels (kind,name,color) VALUES (?,?,?)", p![one_of(b.at("kind"), &["category", "tag"], "kind")?, required(b, "name", 20)?, one_of(b.at("color"), &COLORS, "color")?])?;
+        Ok(json!({ "id": id }).into())
+    }),
+    route("PATCH", "/api/labels/:id", MANAGER, |a, r| {
+        let b = obj(&r.body)?;
+        let n = a.db().run("UPDATE labels SET name=?,color=? WHERE id=?", p![required(b, "name", 20)?, one_of(b.at("color"), &COLORS, "color")?, r.id()?])?;
+        if n == 0 { Err(not_found()) } else { Ok(ok(())) }
+    }),
+    route("DELETE", "/api/labels/:id", MANAGER, |a, r| {
+        a.db().run("DELETE FROM labels WHERE id=?", p![r.id()?])?;
+        Ok(ok(()))
+    }),
+    // ---- customers ----
+    route("GET", "/api/home", SALES, |a, r| {
+        let (s, u) = (a.db(), r.me()?);
+        let mut h = customers::home(&s, u)?;
+        h.insert("tasks".into(), json!(orders::tasks(&s, u)?));
+        Ok(json!(h).into())
+    }),
+    route("GET", "/api/calendar", SALES, |a, r| {
+        let (s, u) = (a.db(), r.me()?);
+        let (from, to) = (date_of(&r.query, "from")?, date_of(&r.query, "to")?);
+        let (Some(from), Some(to)) = (from, to) else { return Err(fail("invalid_input")) };
+        if add_days(&from, 62) < to {
+            return Err(fail("invalid_input"));
+        }
+        let mut events = orders::calendar(&s, u, &from, &to)?;
+        events.extend(customers::calendar(&s, u, &from, &to)?);
+        Ok(json!({ "today": today(), "events": events }).into())
+    }),
+    route("GET", "/api/graph", SALES, |a, r| Ok(customers::graph(&a.db(), r.me()?, id_of(&r.query, "focus")?)?.into())),
+    route("GET", "/api/customers", SALES, |a, r| Ok(customers::list(&a.db(), r.me()?, &r.query)?.into())),
+    route("GET", "/api/customers/lookup", SALES, |a, r| Ok(customers::lookup(&a.db(), r.me()?, &r.query)?.into())),
+    route("POST", "/api/customers", SALES, |a, r| Ok(customers::create(&a.db(), r.me()?, &r.body)?.into())),
+    route("GET", "/api/customers/:id", SALES, |a, r| {
+        let s = a.db();
+        Ok(json!(merged(&customers::detail(&s, r.me()?, r.id()?)?, &orders::for_customer(&s, r.id()?)?)).into())
+    }),
+    route("PATCH", "/api/customers/:id", SALES, |a, r| Ok(customers::update(&a.db(), r.me()?, r.id()?, &r.body)?.into())),
+    route("DELETE", "/api/customers/:id", MANAGER, |a, r| customers::remove(&a.db(), r.me()?, r.id()?, true).map(ok)),
+    route("POST", "/api/customers/:id/restore", MANAGER, |a, r| customers::remove(&a.db(), r.me()?, r.id()?, false).map(ok)),
+    route("POST", "/api/customers/:id/reveal", SALES, |a, r| Ok(customers::reveal(&a.db(), r.me()?, r.id()?)?.into())),
+    route("POST", "/api/customers/:id/follow-ups", SALES, |a, r| customers::follow(&a.db(), r.me()?, r.id()?, &r.body).map(ok)),
+    route("POST", "/api/customers/:id/relations", SALES, |a, r| customers::relate(&a.db(), r.me()?, r.id()?, &r.body).map(ok)),
+    route("DELETE", "/api/relations/:id", SALES, |a, r| customers::unrelate(&a.db(), r.me()?, r.id()?).map(ok)),
+    // ---- products ----
+    route("GET", "/api/products", SALES, |a, r| Ok(goods::list(&a.db(), r.me()?, &r.query)?.into())),
+    route("POST", "/api/products", MANAGER, |a, r| Ok(goods::create(&a.db(), r.me()?, &r.body)?.into())),
+    route("GET", "/api/products/:id", SALES, |a, r| Ok(goods::detail(&a.db(), r.me()?, r.id()?)?.into())),
+    route("PATCH", "/api/products/:id", MANAGER, |a, r| Ok(goods::update(&a.db(), r.me()?, r.id()?, &r.body)?.into())),
+    route("POST", "/api/products/:id/stock", MANAGER, |a, r| goods::adjust(&a.db(), r.me()?, r.id()?, &r.body).map(ok)),
+    route("POST", "/api/products/:id/photos", MANAGER, |a, r| goods::add_photo(&a.db(), r.id()?, &r.body).map(ok)),
+    route("POST", "/api/photos/:id/cover", MANAGER, |a, r| goods::cover_photo(&a.db(), r.id()?).map(ok)),
+    route("DELETE", "/api/photos/:id", MANAGER, |a, r| goods::remove_photo(&a.db(), r.id()?).map(ok)),
+    route("GET", "/api/photos/:id", SALES, |a, r| {
+        let col = if r.query.s("size") == "full" { "full" } else { "thumb" };
+        let (mime, data) = a.db().blob(&format!("SELECT mime,{col} FROM photos WHERE id=?"), p![r.id()?])?.ok_or_else(not_found)?;
+        Ok(Reply::new(&mime, data).header("Cache-Control", "private, max-age=86400".into()))
+    }),
+    // ---- orders ----
+    route("GET", "/api/orders", SALES, |a, r| Ok(orders::list(&a.db(), r.me()?, &r.query)?.into())),
+    route("POST", "/api/orders", SALES, |a, r| Ok(orders::create(&a.db(), r.me()?, &r.body)?.into())),
+    route("GET", "/api/orders/:id", SALES, |a, r| Ok(orders::detail(&a.db(), r.me()?, r.id()?)?.into())),
+    route("PATCH", "/api/orders/:id", SALES, |a, r| Ok(orders::update(&a.db(), r.me()?, r.id()?, &r.body)?.into())),
+    route("POST", "/api/orders/:id/handover", SALES, |a, r| Ok(orders::handover(&a.db(), r.me()?, r.id()?, &r.body)?.into())),
+    route("POST", "/api/orders/:id/extend", SALES, |a, r| Ok(orders::extend(&a.db(), r.me()?, r.id()?, &r.body)?.into())),
+    route("POST", "/api/orders/:id/return", SALES, |a, r| Ok(orders::take_back(&a.db(), r.me()?, r.id()?, &r.body)?.into())),
+    route("POST", "/api/orders/:id/payments", SALES, |a, r| Ok(orders::pay(&a.db(), r.me()?, r.id()?, &r.body)?.into())),
+    route("POST", "/api/orders/:id/charges", SALES, |a, r| Ok(orders::charge(&a.db(), r.me()?, r.id()?, &r.body)?.into())),
+    route("POST", "/api/orders/:id/cancel", SALES, |a, r| Ok(orders::cancel(&a.db(), r.me()?, r.id()?, &r.body)?.into())),
+    route("POST", "/api/orders/:id/items/:item/refund", MANAGER, |a, r| Ok(orders::refund_item(&a.db(), r.me()?, r.id()?, r.param("item").parse().unwrap_or(0))?.into())),
+    route("POST", "/api/payments/:id/void", MANAGER, |a, r| Ok(orders::void_entry(&a.db(), r.me()?, "payments", r.id()?)?.into())),
+    route("POST", "/api/charges/:id/void", MANAGER, |a, r| Ok(orders::void_entry(&a.db(), r.me()?, "charges", r.id()?)?.into())),
+    route("POST", "/api/appointments", SALES, |a, r| orders::appoint(&a.db(), r.me()?, &r.body, None).map(ok)),
+    route("PATCH", "/api/appointments/:id", SALES, |a, r| orders::appoint(&a.db(), r.me()?, &r.body, Some(r.id()?)).map(ok)),
+    route("GET", "/api/rewards", MANAGER, |a, r| Ok(orders::rewards(&a.db(), &r.query)?.into())),
+    route("POST", "/api/rewards/:id/pay", MANAGER, |a, r| orders::pay_reward(&a.db(), r.me()?, r.id()?).map(ok)),
+    route("GET", "/api/rental", SALES, |a, _| Ok(json!(goods::rules(&a.db())?).into())),
+    route("PUT", "/api/rental", OWNER, |a, r| orders::set_rules(&a.db(), &r.body).map(ok)),
+    // ---- import and export ----
+    route("GET", "/api/import/template", MANAGER, |_, _| Ok(file("veilora-template.xlsx", XLSX, excel::template()?))),
+    route("POST", "/api/import/read", MANAGER, |_, r| Ok(excel::read_sheet(sent_file(r)?)?.into())),
+    route("POST", "/api/import/run", MANAGER, |a, r| Ok(excel::import_rows(&a.db(), r.me()?, &r.body)?.into())),
+    route("GET", "/api/export", MANAGER, |a, r| {
+        let s = a.db();
+        s.audit(Some(r.me()?.id), "export", "")?;
+        Ok(file(&format!("veilora-customers-{}.xlsx", today()), XLSX, excel::workbook(&s)?))
+    }),
+    // ---- branding ----
+    route("PUT", "/api/branding", OWNER, |a, r| {
+        let b = obj(&r.body)?;
+        let color = required(b, "color", 7)?;
+        if color.len() != 7 || !color.starts_with('#') || !color[1..].bytes().all(|c| c.is_ascii_hexdigit()) {
+            return Err(field("invalid_field", "color"));
+        }
+        a.db().set_setting("branding", &json!({ "name": required(b, "name", 30)?, "color": color })).map(ok)
+    }),
+    route("PUT", "/api/branding/logo", OWNER, |a, r| {
+        let data = sent_file(r)?;
+        let mime = image_type(data).ok_or_else(|| fail("bad_image"))?;
+        if data.len() > 2 * MB {
+            return Err(fail("file_too_large").status(413));
+        }
+        a.db().run("INSERT INTO assets VALUES ('logo',?,?,?) ON CONFLICT(key) DO UPDATE SET mime=excluded.mime,data=excluded.data,updated_at=excluded.updated_at", p![mime, data.to_vec(), now()])?;
+        Ok(ok(()))
+    }),
+    route("DELETE", "/api/branding/logo", OWNER, |a, _| {
+        a.db().run("DELETE FROM assets WHERE key='logo'", p![])?;
+        Ok(ok(()))
+    }),
+    route("GET", "/api/branding/logo", OPEN, |a, _| {
+        let (mime, data) = a.db().blob("SELECT mime,data FROM assets WHERE key='logo'", p![])?.ok_or_else(not_found)?;
+        Ok(Reply::new(&mime, data))
+    }),
+    route("GET", "/manifest.webmanifest", OPEN, |a, _| {
+        let b = branding(&a.db())?;
+        let src = if b.s("logo").is_empty() { "/icon.svg".to_string() } else { format!("/api/branding/logo?v={}", b.s("logo").replace(':', "%3A")) };
+        let m = json!({ "name": b.s("name"), "short_name": b.s("name"), "start_url": "/", "display": "standalone", "theme_color": b.s("color"), "background_color": "#ffffff", "icons": [{ "src": src, "sizes": "any" }] });
+        Ok(Reply::new("application/manifest+json", m.to_string().into_bytes()))
+    }),
+    // ---- languages ----
+    route("GET", "/api/languages/:code", OPEN, |a, r| {
+        let mut l = a.db().get("SELECT code,name,messages FROM languages WHERE code=?", p![r.param("code")])?.ok_or_else(not_found)?;
+        let messages = serde_json::from_str(l.s("messages"))?;
+        l.insert("messages".into(), messages);
+        Ok(json!(l).into())
+    }),
+    route("POST", "/api/languages", OWNER, |a, r| {
+        let b = obj(&r.body)?;
+        if b.s("format") != "veilora-language" {
+            return Err(fail("bad_language"));
+        }
+        let code = required(b, "code", 20)?;
+        let part = |(i, p): (usize, &str)| p.bytes().all(|c| c.is_ascii_alphanumeric()) && if i == 0 { (2..=3).contains(&p.len()) && p.bytes().all(|c| c.is_ascii_alphabetic()) } else { (2..=8).contains(&p.len()) };
+        if !code.split('-').enumerate().all(part) {
+            return Err(field("invalid_field", "code"));
+        }
+        let m = obj(b.at("messages"))?;
+        if m.is_empty() || m.len() > 5000 || m.iter().any(|(k, v)| len16(k) > 100 || v.as_str().is_none_or(|v| len16(v) > 5000)) {
+            return Err(fail("bad_language"));
+        }
+        a.db().run("INSERT INTO languages VALUES (?,?,?,?) ON CONFLICT(code) DO UPDATE SET name=excluded.name,messages=excluded.messages,updated_at=excluded.updated_at",
+            p![code, required(b, "name", 40)?, json!(m).to_string(), now()])?;
+        Ok(ok(()))
+    }),
+    route("DELETE", "/api/languages/:code", OWNER, |a, r| {
+        a.db().run("DELETE FROM languages WHERE code=?", p![r.param("code")])?;
+        Ok(ok(()))
+    }),
+    // ---- system ----
+    route("GET", "/api/settings", OWNER, |a, _| Ok(json!({ "mask_phone": a.db().setting("mask_phone")? == true }).into())),
+    route("PUT", "/api/settings", OWNER, |a, r| a.db().set_setting("mask_phone", &obj(&r.body)?.is_true("mask_phone").into()).map(ok)),
+    route("GET", "/api/lan", SALES, |a, _| {
+        let lan: Vec<String> = lan_addresses().iter().map(|ip| format!("http://{ip}:{}", a.port)).collect();
+        Ok(json!({ "lan": lan, "remote": a.remote.url() }).into())
+    }),
+    route("GET", "/api/remote", OWNER, |a, _| Ok(a.remote.info().into())),
+    route("PUT", "/api/remote", OWNER, |a, r| {
+        a.remote.configure(&r.body)?;
+        a.db().audit(Some(r.me()?.id), if a.remote.enabled() { "remote.on" } else { "remote.off" }, "")?;
+        Ok(a.remote.info().into())
+    }),
+    route("GET", "/api/update", OWNER, |a, _| Ok(a.updates.info(&a.db())?.into())),
+    route("PUT", "/api/update", OWNER, |a, r| {
+        let s = a.db();
+        s.set_setting("update_check", &obj(&r.body)?.is_true("auto").into())?;
+        Ok(a.updates.info(&s)?.into())
+    }),
+    route("POST", "/api/update/check", OWNER, |a, _| {
+        check_updates(a)?;
+        Ok(a.updates.info(&a.db())?.into())
+    }),
+    route("POST", "/api/update/install", OWNER, |a, r| {
+        a.updates.install()?;
+        let s = a.db();
+        s.audit(Some(r.me()?.id), "update.install", &a.updates.found().unwrap_or_default())?;
+        Ok(a.updates.info(&s)?.into())
+    }),
+    route("GET", "/api/audit", OWNER, |a, _| {
+        Ok(json!(a.db().all("SELECT a.id,a.action,a.target,a.created_at,u.name AS user_name FROM audit a LEFT JOIN users u ON u.id=a.user_id ORDER BY a.id DESC LIMIT 200", p![])?).into())
+    }),
+    // ---- backups ----
+    route("GET", "/api/backups", OWNER, |a, _| {
+        let s = a.db();
+        Ok(json!({ "config": backup::config(&s)?, "status": backup::status(&s)?, "files": backup::list(&s)? }).into())
+    }),
+    route("PUT", "/api/backups/config", OWNER, |a, r| backup::set_config(&a.db(), &r.body).map(ok)),
+    route("POST", "/api/backups", OWNER, |a, _| {
+        let s = backup::create(&a.db(), "")?;
+        if s["ok"] == true { Ok(s.into()) } else { Err(AppError { cause: s["error"].to_string(), ..fail("backup_failed").status(500) }) }
+    }),
+    route("GET", "/api/backups/:name", OWNER, |a, r| {
+        let (s, name) = (a.db(), r.param("name"));
+        let path = backup::path(&s, name)?;
+        s.audit(Some(r.me()?.id), "backup.download", name)?;
+        let mut reply = file(name, if name.ends_with(".xlsx") { XLSX } else { "application/octet-stream" }, vec![]);
+        reply.content = Content::File(path);
+        Ok(reply)
+    }),
+    route("POST", "/api/backups/:name/restore", OWNER, |a, r| {
+        let (mut s, name) = (a.db(), r.param("name"));
+        if !name.ends_with(".db") {
+            return Err(fail("bad_backup"));
+        }
+        let path = backup::path(&s, name)?;
+        backup::restore(&mut s, &path, &r.me()?.name).map(ok)
+    }),
+    Route { limit: 300 * MB, ..route("POST", "/api/backups/upload", OWNER, |a, r| {
+        let mut s = a.db();
+        let tmp = s.dir.join("upload.tmp");
+        let done = std::fs::write(&tmp, sent_file(r)?).map_err(AppError::from).and_then(|_| backup::restore(&mut s, &tmp, &r.me()?.name));
+        let _ = std::fs::remove_file(&tmp);
+        done.map(ok)
+    }) },
+];
+
+fn sent_file(r: &Request) -> Res<&[u8]> {
+    if r.file.is_empty() { Err(fail("bad_file")) } else { Ok(&r.file) }
+}
+fn has_users(s: &Store) -> Res<bool> {
+    s.exists("SELECT 1 FROM users LIMIT 1", p![])
+}
+fn branding(s: &Store) -> Res<Row> {
+    let mut b = s.settings("branding", json!({ "name": "Veilora", "color": "#695a3b" }))?;
+    let logo = s.get("SELECT updated_at FROM assets WHERE key='logo'", p![])?.map_or(Value::Null, |a| a.at("updated_at").clone());
+    b.insert("logo".into(), logo);
+    Ok(b)
+}
+fn session_cookie(r: &Request, token: &str) -> String {
+    let secure = if r.from.tunnel { " Secure;" } else { "" };
+    format!("{COOKIE}={token}; Max-Age={}; Path=/; HttpOnly;{secure} SameSite=Strict", SESSION_DAYS * 86400)
+}
+
+fn boot(a: &App, r: &Request) -> Res<Reply> {
+    let s = a.db();
+    let mut b = json!({
+        "version": VERSION, "branding": branding(&s)?, "user": r.user.as_ref().map(auth::User::json), "needs_setup": !has_users(&s)?, "can_setup": r.from.here,
+        "languages": s.all("SELECT code,name,updated_at FROM languages ORDER BY code", p![])?,
+    });
+    if let Some(u) = &r.user {
+        b["sources"] = json!(s.all("SELECT * FROM sources ORDER BY sort,id", p![])?);
+        b["labels"] = json!(s.all("SELECT * FROM labels ORDER BY kind,id", p![])?);
+        b["users"] = if u.sales() { json!([]) } else { json!(s.all("SELECT id,name FROM users WHERE active=1 ORDER BY name", p![])?) };
+        if let Some(v) = a.updates.found().filter(|_| u.role == Role::Owner) {
+            b["update"] = v.into();
+        }
+    }
+    Ok(b.into())
+}
+/// Only from the host computer, so nobody else on the Wi-Fi can claim a fresh installation.
+fn setup(a: &App, r: &Request) -> Res<Reply> {
+    if !r.from.here {
+        return Err(fail("setup_local_only").status(403));
+    }
+    let b = obj(&r.body)?;
+    let (username, name) = (required(b, "username", 40)?, required(b, "name", 40)?);
+    let hash = hash_password(check_password(b.at("password"))?);
+    let s = a.db();
+    if has_users(&s)? {
+        return Err(fail("forbidden").status(403));
+    }
+    let id = s.insert("INSERT INTO users (username,name,role,password_hash,created_at) VALUES (?,?,'owner',?,?)", p![username, name, hash, now()])?;
+    let token = auth::create_session(&s, id)?;
+    Ok(ok(()).header("Set-Cookie", session_cookie(r, &token)))
+}
+fn login(a: &App, r: &Request) -> Res<Reply> {
+    let b = obj(&r.body)?;
+    let password: String = b.s("password").chars().take(200).collect();
+    let (token, user) = a.auth.login(|| a.db(), &required(b, "username", 40)?, &password, &r.from.ip, r.from.tunnel)?;
+    a.db().audit(Some(user.id), "login", &r.from.ip)?;
+    Ok(ok(()).header("Set-Cookie", session_cookie(r, &token)))
+}
+fn change_password(a: &App, r: &Request) -> Res<Reply> {
+    let (u, b) = (r.me()?, obj(&r.body)?);
+    let row = a.db().get("SELECT password_hash FROM users WHERE id=?", p![u.id])?.ok_or_else(not_found)?;
+    if !verify_password(&b.s("current").chars().take(200).collect::<String>(), row.s("password_hash")) {
+        return Err(fail("wrong_password"));
+    }
+    let hash = hash_password(check_password(b.at("password"))?);
+    let s = a.db();
+    s.run("UPDATE users SET password_hash=? WHERE id=?", p![hash, u.id])?;
+    auth::kick(&s, u.id, &r.token).map(ok)
+}
+fn create_user(a: &App, r: &Request) -> Res<Reply> {
+    let b = obj(&r.body)?;
+    let (username, name, role) = (required(b, "username", 40)?, required(b, "name", 40)?, one_of(b.at("role"), &ROLES, "role")?);
+    let hash = hash_password(check_password(b.at("password"))?);
+    let s = a.db();
+    s.run("INSERT INTO users (username,name,role,password_hash,created_at) VALUES (?,?,?,?,?)", p![&username, name, role, hash, now()])?;
+    s.audit(Some(r.me()?.id), "user.create", &username).map(ok)
+}
+fn update_user(a: &App, r: &Request) -> Res<Reply> {
+    let b = obj(&r.body)?;
+    let hash = if b.truthy("password") { Some(hash_password(check_password(b.at("password"))?)) } else { None };
+    let s = a.db();
+    s.tx(|| {
+        let t = s.get("SELECT * FROM users WHERE id=?", p![r.id()?])?.ok_or_else(not_found)?;
+        let b = merged(&t, b);
+        let active = b.truthy("active");
+        s.run("UPDATE users SET name=?,role=?,active=?,password_hash=? WHERE id=?",
+            p![required(&b, "name", 40)?, one_of(b.at("role"), &ROLES, "role")?, active, hash.as_deref().unwrap_or(t.s("password_hash")), t.i("id")])?;
+        if !s.exists("SELECT 1 FROM users WHERE role='owner' AND active=1", p![])? {
+            return Err(fail("last_owner"));
+        }
+        if hash.is_some() || !active {
+            auth::kick(&s, t.i("id"), &r.token)?;
+        }
+        s.audit(Some(r.me()?.id), "user.update", t.s("username"))
+    }).map(ok)
+}
+fn check_updates(a: &App) -> Res<()> {
+    // The database is not held while waiting for the network.
+    a.updates.check()?;
+    a.db().set_setting("update_checked", &now().into())
+}
+
+pub fn lan_addresses() -> Vec<String> {
+    let own = ["vethernet", "virtual", "vmware", "vbox", "docker", "wsl", "tailscale", "zerotier", "utun", "tun", "tap", "bridge"];
+    let mut all: Vec<(bool, String)> = if_addrs::get_if_addrs().unwrap_or_default().iter().filter_map(|i| match i.ip() {
+        std::net::IpAddr::V4(ip) if !ip.is_loopback() && !ip.is_link_local() => {
+            let name = i.name.to_lowercase();
+            Some((own.iter().any(|v| name.contains(v)), ip.to_string()))
+        }
+        _ => None,
+    }).collect();
+    // Virtual adapters go last: phones cannot reach those addresses.
+    all.sort_by_key(|x| x.0);
+    all.into_iter().map(|x| x.1).collect()
+}

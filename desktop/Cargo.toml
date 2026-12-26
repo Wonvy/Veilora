@@ -1,0 +1,27 @@
+[package]
+name = "veilora"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "Veilora"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+auto-launch = "0.6"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+ed25519-dalek = { version = "3", features = ["pem"] }
+flate2 = "1"
+serde_json = "1"
+sys-locale = "0.3"
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-single-instance = "2"
+ureq = "3"
+# Only for what both sides have to agree on; the server itself is a separate program.
+veilora-server = { path = "../server" }

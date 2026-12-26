@@ -1,0 +1,3 @@
+# Installed copies must not depend on Microsoft's C++ runtime being there.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]

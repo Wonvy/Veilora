@@ -20,7 +20,7 @@ test('every text and error code used in the code exists', () => {
     const src = readFileSync(join(web, f), 'utf8')
     for (const m of src.matchAll(/\bt\(([^`]*?)\)/g)) for (const k of m[1].matchAll(/'([a-z_]+(?:\.[a-z_0-9]+)*)'/g)) if (!(k[1] in zh) && !['deleted', 'q', 'failed'].includes(k[1])) missing.add(`${f}: ${k[1]}`)
   }
-  for (const f of globSync('*.ts', { cwd: join(web, '../../server/src') }))
-    for (const m of readFileSync(join(web, '../../server/src', f), 'utf8').matchAll(/AppError\('(\w+)'/g)) if (!(`err.${m[1]}` in zh)) missing.add(`${f}: err.${m[1]}`)
+  for (const f of globSync('*/src/*.rs', { cwd: join(web, '../..') }))
+    for (const m of readFileSync(join(web, '../..', f), 'utf8').matchAll(/\b(?:fail|field|conflict|refuse)\("(\w+)"/g)) if (!(`err.${m[1]}` in zh)) missing.add(`${f}: err.${m[1]}`)
   assert.deepEqual([...missing], [])
 })

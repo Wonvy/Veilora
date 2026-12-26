@@ -1,39 +1,31 @@
 {
   "name": "veilora",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "engines": {
     "node": ">=24"
   },
   "scripts": {
-    "dev:server": "node --watch server/src/main.ts",
+    "dev:server": "cargo run -p veilora-server",
     "dev:web": "vite web",
     "build": "vite build web",
-    "start": "node server/src/main.ts",
-    "test": "node --test \"server/test/*.test.ts\"",
-    "check": "tsc -p server && vue-tsc -p web --noEmit",
-    "bundle": "vite build web && node scripts/bundle.mjs",
-    "desktop": "npm run bundle && electron desktop",
-    "dist:update": "npm run bundle && node scripts/package-update.mjs",
-    "publish": "node scripts/publish.mjs",
-    "dist": "npm run bundle && node scripts/dist.mjs"
-  },
-  "dependencies": {
-    "@fastify/cookie": "^11.1.6",
-    "@fastify/static": "^11.0.0",
-    "exceljs": "^4.4.0",
-    "fastify": "^5.12.10",
-    "pinyin-pro": "^3.29.5"
+    "start": "npm run build && cargo run --release -p veilora-server",
+    "test": "cargo build -p veilora-server --examples && node --test \"server/test/*.test.ts\" && cargo test --workspace",
+    "check": "vue-tsc -p web --noEmit && cargo check --workspace --all-targets",
+    "desktop": "npm run build && cargo build && cargo run -p veilora",
+    "dist": "npm run build && node scripts/dist.mjs",
+    "dist:update": "node scripts/package-update.mjs",
+    "publish": "node scripts/publish.mjs"
   },
   "devDependencies": {
     "@antv/g6": "^5.1.1",
+    "@tauri-apps/cli": "^2.13.1",
     "@types/node": "^26.6.12",
     "@types/qrcode": "^1.5.6",
     "@vitejs/plugin-vue": "^6.1.2",
-    "electron": "^45.8.2",
-    "electron-builder": "^26.18.0",
-    "esbuild": "^0.28.2",
+    "exceljs": "^4.4.0",
+    "pinyin-pro": "^3.29.5",
     "qrcode": "^1.5.4",
     "typescript": "^6.0.3",
     "vite": "^8.4.6",

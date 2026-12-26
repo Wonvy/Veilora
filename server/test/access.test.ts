@@ -3,10 +3,10 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
-import { buildApp } from '../src/app.ts'
+import { startServer } from './host.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'veilora-access-'))
-const { app } = buildApp(dir)
+const { app } = await startServer(dir)
 after(async () => { await app.close(); rmSync(dir, { recursive: true, force: true }) })
 
 // What the sign-in page itself needs. Anything added here is visible to every guest on the Wi-Fi.
@@ -21,16 +21,7 @@ test('someone on the shop Wi-Fi gets nothing without signing in', async () => {
   await app.inject({ method: 'POST', url: '/api/customers', payload: { name: '张小美', phone: '13800001000' }, headers: { ...local, cookie } })
 
   // Every route the server knows, read back from its own route table.
-  const routes: string[] = []
-  const stack: string[] = []
-  for (const line of app.printRoutes({ commonPrefix: false }).split('\n')) {
-    const m = /^([│ ]*)[├└]── (\S+)(?: \(([^)]+)\))?/.exec(line)
-    if (!m) continue
-    const depth = m[1].length / 4
-    stack.length = depth
-    stack.push(m[2])
-    for (const method of m[3]?.split(', ') ?? []) if (method !== 'HEAD') routes.push(`${method} ${stack.join('')}`)
-  }
+  const { routes } = app
   assert.ok(routes.length > 60, `only ${routes.length} routes found`)
   for (const r of OPEN) assert.ok(routes.includes(r), r)
   for (const r of routes.filter((r) => !OPEN.includes(r))) {

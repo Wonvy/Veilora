@@ -1,5 +1,5 @@
 # Builds the Windows and Mac installers whenever a version tag such as v0.2.0 is pushed, checks that
-# each packaged app really starts, and attaches them to the GitHub release of that version.
+# each installed program really starts, and attaches them to the GitHub release of that version.
 # It can also be started by hand from the Actions tab; the installers are then under the run's artifacts.
 name: installers
 on:
@@ -14,10 +14,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-latest, name: mac, files: "*.dmg", app: "mac-arm64/Veilora.app/Contents/MacOS/Veilora" }
-          - { os: windows-latest, name: windows, files: "*-setup.exe", app: "win-unpacked/Veilora.exe" }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc }
+          - { os: macos-latest, target: aarch64-apple-darwin }
+          - { os: macos-latest, target: x86_64-apple-darwin }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     defaults: { run: { shell: bash } }
     steps:
       - uses: actions/checkout@v7
@@ -26,19 +27,36 @@ jobs:
       - name: The tag must match package.json
         if: github.ref_type == 'tag'
         run: test "$GITHUB_REF_NAME" = "v$(node -p "require('./package.json').version")"
+      - run: rustup toolchain install stable --profile minimal --target ${{ matrix.target }} && rustup default stable
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: ${{ matrix.target }}-${{ hashFiles('Cargo.lock') }}
       - run: npm ci
+      - run: npm run build
       - run: npm run check
       - run: npm test
-      - run: npm run dist
-        env: { CSC_IDENTITY_AUTO_DISCOVERY: "false" }
-      - name: Start the packaged app
+      - run: npm run dist -- ${{ matrix.target }}
+      - name: Start the installed program
+        if: matrix.target != 'x86_64-apple-darwin'
         run: |
           export VEILORA_HOME="$RUNNER_TEMP/veilora-home"
-          "build/installers/${{ matrix.app }}" --hidden &
+          if [ "$RUNNER_OS" = Windows ]; then
+            build/installers/Veilora-*-setup.exe //S
+            app="$LOCALAPPDATA/Veilora/Veilora.exe"
+          else
+            hdiutil attach -nobrowse -mountpoint "$RUNNER_TEMP/dmg" build/installers/*.dmg
+            cp -R "$RUNNER_TEMP/dmg/Veilora.app" "$RUNNER_TEMP/"
+            codesign --verify --deep --strict "$RUNNER_TEMP/Veilora.app"
+            app="$RUNNER_TEMP/Veilora.app/Contents/MacOS/Veilora"
+          fi
+          "$app" --hidden &
           for i in $(seq 60); do curl -sf http://localhost:5210/api/boot && exit 0; sleep 1; done
           cat "$VEILORA_HOME/veilora.log"; exit 1
       - uses: actions/upload-artifact@v7
-        with: { name: "installers-${{ matrix.name }}", path: "build/installers/${{ matrix.files }}", if-no-files-found: error }
+        with: { name: "installers-${{ matrix.target }}", path: build/installers/*, if-no-files-found: error }
   release:
     if: github.ref_type == 'tag'
     needs: build

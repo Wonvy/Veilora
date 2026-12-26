@@ -1,16 +1,13 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
-import { DatabaseSync } from 'node:sqlite'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, beforeEach, test } from 'node:test'
 import ExcelJS from 'exceljs'
-import { buildApp } from '../src/app.ts'
-import { APPLICATION_ID, MIGRATIONS, SCHEMA_VERSION, Store } from '../src/db.ts'
-import { addDays, today } from '../src/util.ts'
+import { addDays, startServer, today } from './host.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'veilora-'))
-const { app, store } = buildApp(dir)
+const { app, store } = await startServer(dir)
 const PW = 'test-only-password'
 let owner = '', ann = '', customer = 0, seq = 0
 const D = (n: number) => addDays(today(), n)
@@ -234,19 +231,4 @@ test('photos and Excel', async () => {
   const wb = new ExcelJS.Workbook()
   await wb.xlsx.load((await call('GET', '/api/export')).raw as any)
   assert.deepEqual(wb.worksheets.map((w) => w.name), ['客户', '跟进记录', '客户关系', '商品', '订单', '收退款', '附加费用', '介绍奖励'])
-})
-
-test('data from version 1 is upgraded, with a copy kept first', () => {
-  const old = mkdtempSync(join(tmpdir(), 'veilora-v1-'))
-  const db = new DatabaseSync(join(old, 'veilora.db'))
-  db.exec(MIGRATIONS[0])
-  db.exec(`PRAGMA user_version=1; PRAGMA application_id=${APPLICATION_ID}; INSERT INTO customers (name,name_key,created_at,updated_at) VALUES ('旧客户','','','')`)
-  db.close()
-  const s = new Store(old)
-  assert.equal(s.get('PRAGMA user_version')!.user_version, SCHEMA_VERSION)
-  assert.equal(s.get('SELECT name FROM customers')!.name, '旧客户')
-  assert.equal(s.all('SELECT * FROM orders').length, 0)
-  s.close()
-  assert.match(readdirSync(join(old, 'backups')).join(), /before-update\.db/)
-  rmSync(old, { recursive: true, force: true })
 })

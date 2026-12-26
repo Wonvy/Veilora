@@ -27,9 +27,9 @@ A client and rental management system for bridal shops. Runs on one Windows or M
 
 首次使用要在主机上创建老板账号。其他设备连上店里的网络，用浏览器打开“设置 → 手机访问”里的地址，用自己的账号密码登录。
 
-### 不用安装包，从源码启动
+### 从源码启动
 
-需要 [Node.js](https://nodejs.org) 24 或更新版本。下载并解压源码，Windows 双击 `start.bat`，Mac 在终端运行 `sh start.command`。
+需要 [Rust](https://rustup.rs) 和 [Node.js](https://nodejs.org) 24 或更新版本（只在编译界面时用到）。Windows 双击 `start.bat`，Mac 在终端运行 `sh start.command`。第一次编译需要几分钟。
 
 ## 数据
 
@@ -43,22 +43,25 @@ A client and rental management system for bridal shops. Runs on one Windows or M
 
 ## 开发
 
+服务端和桌面程序用 Rust 编写，界面用 Vue。安装包里没有 Node.js，也没有内置浏览器，窗口用系统自带的网页组件显示。
+
 ```
-npm run dev:server   # 后端，改动后自动重启
-npm run dev:web      # 前端，http://localhost:5211
+npm run dev:server   # 服务端
+npm run dev:web      # 界面，http://localhost:5211，改动后自动刷新
+npm run desktop      # 带窗口和托盘的桌面程序
 npm test             # 测试
 npm run check        # 类型检查
-npm run build        # 编译前端，改动界面后需要运行
+npm run build        # 编译界面，随后会被编进服务端
 ```
 
-- `server/src`：Fastify + SQLite。数据库结构改动要在 `db.ts` 的 `MIGRATIONS` 末尾追加，不要修改已发布的条目。
+- `server`：服务端，axum + SQLite。数据库结构改动要在 `db.rs` 的 `MIGRATIONS` 末尾追加，不要修改已发布的条目。`server/test` 从外部访问真实的服务端来测试。
 - `web/src`：Vue 3。文案在 `locales`，中英文的键必须一致，测试会检查。
-- `desktop`：桌面程序（Electron），负责启动后端、托盘、开机自启，以及更新的验证和回滚。
+- `desktop`：桌面程序（Tauri），负责启动服务端、托盘、开机自启，以及更新的验证和回滚。
 
 ### 发布新版本
 
 1. 改 `package.json` 的 `version`，把更新说明写进 `RELEASE_NOTES.md`，提交并推送。
-2. 推送版本标签，GitHub Actions 会自动生成 Windows 和 Mac 安装包，放到仓库的 Releases：
+2. 推送版本标签，GitHub Actions 会自动生成 Windows 和 Mac 的文件，放到仓库的 Releases：
 
    ```
    git tag v0.2.0
@@ -68,12 +71,13 @@ npm run build        # 编译前端，改动界面后需要运行
 3. 在保存签名私钥的电脑上发布在线更新：
 
    ```
-   npm run dist:update   # 生成签名的更新包
-   npm run publish       # 上传 build/installers 到 Cloudflare R2
+   gh release download v0.2.0 --dir build/installers --clobber
+   npm run dist:update   # 给更新包签名
+   npm run publish       # 上传到 Cloudflare R2
    ```
 
-要在 R2 上同时提供安装包，先把它们下载到 `build/installers` 再运行 `npm run publish`；版本已经发布过时，用 `npm run publish -- --add-installers` 补传。在本机生成当前系统的安装包：`npm run dist`。
+`Veilora-*` 是给用户的安装包，`veilora-*.server` 只用来制作在线更新包。在本机生成当前系统的文件：`npm run dist`。版本已经发布过时，用 `npm run publish -- --add-files` 补传缺少的文件。
 
 - `package.json` 的 `r2` 是存储桶名和文件夹，`updates` 是它的公开网址。上传使用 `npx wrangler login` 的登录状态，或环境变量 `CLOUDFLARE_API_TOKEN` 和 `CLOUDFLARE_ACCOUNT_ID`。
 - 更新包用 `~/.veilora/update-key.pem` 签名。这个私钥不在仓库里，请另存一份：丢失后，已安装的程序无法再在线更新，只能重新安装。
-- 一般改动只需要发布在线更新包。改动 `desktop` 后，需要重新发布安装包。
+- 在线更新会替换服务端和界面。改动 `desktop` 后，用户需要重新运行安装包才能用上。
