@@ -116,3 +116,27 @@ test('import recognises shops and people, with or without the shop in front', as
   await ok('POST', '/api/import/run', { rows, mapping: read.mapping, duplicates: 'merge', dry_run: false })
   assert.deepEqual([by(1), by(3), by(4)], [[id, staff.慧慧, true], [id, staff.小野, true], [null, null, false]])
 })
+
+test('the day a client was added can be set, and an unpaid lead commission follows', async () => {
+  const s = await shopOf('补录店', ['小补']), staff = s.staff['小补']
+  const day = (at: string) => { const d = new Date(at); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
+  const get = (id: number) => store.get('SELECT created_at,version FROM customers WHERE id=?', id)!
+  const lead = (id: number) => store.get("SELECT day FROM commissions WHERE customer_id=? AND kind='lead'", id)!.day
+  const id = await add({ partner_staff_id: staff, added_on: today(-40) })
+  assert.equal(day(get(id).created_at), today(-40))
+  assert.equal(lead(id), today(-40))
+  // Only the date is sent, as from the list; everything else stays.
+  await ok('PATCH', `/api/customers/${id}`, { version: get(id).version, added_on: today(-70) })
+  assert.equal(day(get(id).created_at), today(-70))
+  assert.equal(lead(id), today(-70))
+  assert.equal(row(id).partner_staff_id, staff)
+  const kept = get(id).created_at
+  await ok('PATCH', `/api/customers/${id}`, { version: get(id).version, added_on: today(-70), wedding_date: today(30) })
+  assert.equal(get(id).created_at, kept)
+  assert.equal(await code('PATCH', `/api/customers/${id}`, { version: get(id).version, added_on: today(1) }), 'invalid_field')
+  assert.equal(get(id).created_at, kept)
+  store.run("UPDATE commissions SET paid_at='2026-01-01T00:00:00.000Z' WHERE customer_id=?", id)
+  await ok('PATCH', `/api/customers/${id}`, { version: get(id).version, added_on: today(-5) })
+  assert.equal(day(get(id).created_at), today(-5))
+  assert.equal(lead(id), today(-70))
+})

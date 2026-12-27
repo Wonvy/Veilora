@@ -5,6 +5,7 @@ import { api, get, post } from '../api'
 import CopyImage from '../components/CopyImage.vue'
 import Icon from '../components/Icon.vue'
 import Modal from '../components/Modal.vue'
+import PartnerTabs from '../components/PartnerTabs.vue'
 import { money, toCents, yuan } from '../goods'
 import { date, t } from '../i18n'
 import { slip } from '../slip'
@@ -41,7 +42,7 @@ async function change(r: any, body: any) { if (await run(() => api('PATCH', `/ap
 const state = (r: any) => (r.revoked_at ? (r.paid_at ? 'reward.show_reclaim' : 'reward.revoked') : r.paid_at ? 'commission.show_paid' : r.skipped_at ? 'commission.skipped' : 'commission.show_due')
 </script>
 <template>
-  <div class="page"><div class="row between"><h1>{{ t('nav.commissions') }}</h1><div class="row"><RouterLink class="btn" to="/shops">{{ t('nav.shops') }}</RouterLink><RouterLink class="btn" to="/settings/partners">{{ t('set.partners') }}</RouterLink><a class="btn" :href="`/api/commissions/export?${query}`" download>{{ t('commission.export') }}</a></div></div>
+  <div class="page"><PartnerTabs><a class="btn" :href="`/api/commissions/export?${query}`" download>{{ t('commission.export') }}</a></PartnerTabs>
     <div class="row between"><div class="row"><button v-for="x in ['due', 'paid', 'reclaim', 'all']" :key="x" class="btn tab" :class="{ on: show === x }" @click="show = x">{{ t(x === 'reclaim' || x === 'all' ? `reward.show_${x}` : `commission.show_${x}`) }}</button></div>
       <div class="row small muted">{{ t('commission.month') }}<DateInput v-model="month" class="month" month :label="t('commission.month')" /></div></div>
     <p v-if="error" class="note bad">{{ error }}</p><p v-if="show === 'reclaim'" class="muted small">{{ t('commission.reclaim_note') }}</p>

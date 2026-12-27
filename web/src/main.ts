@@ -21,6 +21,8 @@ const router = createRouter({
     { path: '/commissions', component: () => import('./views/Commissions.vue') },
     { path: '/slip', component: () => import('./views/Slip.vue') },
     { path: '/shops', component: () => import('./views/Shops.vue') },
+    { path: '/partners', component: () => import('./views/Partners.vue') },
+    { path: '/settings/partners', redirect: '/partners' },
     { path: '/board', component: () => import('./views/Board.vue') },
     { path: '/print', component: () => import('./views/Print.vue') },
     { path: '/calendar', component: () => import('./views/Calendar.vue') },
@@ -32,7 +34,7 @@ const router = createRouter({
 })
 router.beforeEach((to) => {
   const tab = String(to.params.tab ?? '')
-  if (app.user && ((['/rewards', '/commissions', '/slip', '/shops', '/duplicates'].includes(to.path) && !isManager()) || (['data', 'lists', 'partners'].includes(tab) && !isManager()) || (['users', 'rental', 'brand', 'languages', 'backup', 'update', 'audit'].includes(tab) && !isOwner()))) return '/settings'
+  if (app.user && ((['/rewards', '/commissions', '/slip', '/shops', '/partners', '/duplicates'].includes(to.path) && !isManager()) || (['data', 'lists'].includes(tab) && !isManager()) || (['users', 'rental', 'brand', 'languages', 'backup', 'update', 'audit'].includes(tab) && !isOwner()))) return '/settings'
 })
 addEventListener('contextmenu', (e) => { if (!(e.target as Element).closest?.('input, textarea')) e.preventDefault() })
 setLogoutHandler(() => { app.user = null; picked.clear() })

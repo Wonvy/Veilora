@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
-import { api, post } from '../../api'
-import { money, toCents, yuan } from '../../goods'
-import { t } from '../../i18n'
-import { bare, peopleIn } from '../../partners'
-import { app, ask, boot, useAction, type Partner } from '../../store'
-import Modal from '../../components/Modal.vue'
+import { api, post } from '../api'
+import { money, toCents, yuan } from '../goods'
+import { t } from '../i18n'
+import { bare, peopleIn } from '../partners'
+import { app, ask, boot, useAction, type Partner } from '../store'
+import Modal from '../components/Modal.vue'
+import PartnerTabs from '../components/PartnerTabs.vue'
 const { busy, run } = useAction()
 const e = reactive({ open: '' as '' | 'shop' | 'staff', id: 0, shop: 0, name: '', lead: 10 as number | '' })
 const editShop = (p?: Partner) => Object.assign(e, { open: 'shop', id: p?.id ?? 0, name: p?.name ?? '', lead: p ? yuan(p.lead_fee!) : 10 })
@@ -33,7 +34,8 @@ async function addMany() {
 }
 </script>
 <template>
-  <div class="row between"><p class="small muted grow">{{ t('partner.note') }}</p><button class="btn" @click="editShop()">{{ t('partner.add') }}</button></div>
+  <div class="page"><PartnerTabs><button class="btn" @click="editShop()">{{ t('partner.add') }}</button></PartnerTabs>
+  <p class="small muted">{{ t('partner.note') }}</p>
   <section v-for="p in app.partners" :key="p.id" class="panel"><header><div><h2 :class="{ muted: !p.active }">{{ p.name }}</h2><p class="small muted">{{ t('commission.lead') }} {{ money(p.lead_fee!) }} · {{ t('commission.deal') }} {{ t('partner.by_hand') }}</p></div>
     <div class="row"><button class="btn bare" @click="editShop(p)">{{ t('edit') }}</button><button class="btn bare" :disabled="busy" @click="toggle(`/api/partners/${p.id}`, p)">{{ t(p.active ? 'disable' : 'enable') }}</button><button v-if="!p.staff.length" class="btn bare danger" :disabled="busy" @click="del(`/api/partners/${p.id}`, p.name)">{{ t('delete') }}</button></div></header>
     <ul class="list"><li v-for="x in p.staff" :key="x.id" class="item"><span class="grow" :class="{ muted: !x.active }">{{ x.name }}</span><button class="btn bare" @click="editStaff(p.id, x)">{{ t('edit') }}</button><button class="btn bare" :disabled="busy" @click="toggle(`/api/partner-staff/${x.id}`, x)">{{ t(x.active ? 'disable' : 'enable') }}</button><button class="btn bare danger" :disabled="busy" @click="del(`/api/partner-staff/${x.id}`, x.name)">{{ t('delete') }}</button></li></ul>
@@ -47,7 +49,7 @@ async function addMany() {
   <Modal v-if="many.shop" slim :title="`${many.shop.name} · ${t('partner.many')}`" @close="many.shop = null">
     <form id="many" class="stack" @submit.prevent="addMany"><label class="field"><span>{{ t('partner.many_note', { name: many.shop.name }) }}</span><textarea v-model="many.text" class="input" rows="4" maxlength="5000" :placeholder="t('partner.many_example')" /></label>
       <div v-if="found.length" role="status"><p class="small muted">{{ t('partner.many_found', { n: fresh.length }) }}</p><p class="row names"><span v-for="x in found" :key="x.name" class="chip" :class="x.there ? 'muted' : 'c-green'">{{ x.name }}<template v-if="x.there"> · {{ t('partner.there') }}</template></span></p></div></form>
-    <template #footer><button form="many" class="btn main" :disabled="busy || !fresh.length">{{ [t('add'), fresh.length || ''].join(' ') }}</button></template></Modal>
+    <template #footer><button form="many" class="btn main" :disabled="busy || !fresh.length">{{ [t('add'), fresh.length || ''].join(' ') }}</button></template></Modal></div>
 </template>
 <style scoped>
 .quick { display: flex; gap: 8px; padding: 10px 0; } .names { gap: 6px 12px; margin-top: 8px; } .quick .input { flex: 1; min-width: 0; }

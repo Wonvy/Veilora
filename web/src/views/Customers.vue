@@ -11,6 +11,7 @@ import Mark from '../components/Mark.vue'
 import Merge from '../components/Merge.vue'
 import { columns, isUsual, offered, toggleColumn, usualColumns } from '../columns'
 import { copy } from '../copy'
+import { iso } from '../days'
 import { date, dateTime, periodLabel, t } from '../i18n'
 import { matchAt } from '../search'
 import { app, ask, isManager, MOST, picked, sourceName, STAGES, toast, useAction, useLoad } from '../store'
@@ -87,6 +88,18 @@ const cell = (c: any, k: string) => ({
   wechat: c.wechat, partner_name: c.partner_name, source: c.source_name ? sourceName({ code: c.source_code, name: c.source_name }) : '', referrer: c.referrer_name, shop: c.partner_shop, staff: c.partner_staff_name,
   wedding: date(c.wedding_date), owner: c.owner_name, creator: c.creator_name, created: dateTime(c.created_at), updated: dateTime(c.updated_at), notes: c.notes,
 } as Record<string, string>)[k] ?? ''
+/** The two dates are changed right in the table. The row stays where it is, even if the list is sorted by them. */
+const DATES: Record<string, string> = { wedding: 'wedding_date', created: 'added_on' }
+const dating = ref<{ id: number; key: string } | null>(null)
+const dayOf = (c: any, k: string) => (k === 'created' ? iso(new Date(c.created_at)) : c.wedding_date)
+const isDating = (c: any, k: string) => dating.value?.id === c.id && dating.value?.key === k
+const fixed = computed(() => choosing.value || !!val('deleted'))
+async function setDate(c: any, k: string, v: string) {
+  if (k === 'created' && !v) return
+  dating.value = null
+  if (!(await run(async () => { await api('PATCH', `/api/customers/${c.id}`, { version: c.version, [DATES[k]]: v }); Object.assign(c, await get(`/api/customers/${c.id}`)) }, t('saved')))) load()
+}
+const leave = (e: FocusEvent) => { if (!(e.currentTarget as Element).contains(e.relatedTarget as Node)) dating.value = null }
 /** Right-clicking the head, or the button above the list, opens the choice of columns there. */
 const menu = ref<HTMLElement | null>(null)
 function arrange(e: MouseEvent) {
@@ -125,7 +138,9 @@ function arrange(e: MouseEvent) {
         <thead :title="t('columns.hint')" @contextmenu.prevent="arrange"><tr><th v-if="choosing" class="tick"><input type="checkbox" :checked="whole" :aria-label="t('pick.page')" @change="togglePage" /></th><th :aria-sort="aria('name')"><button class="by" :class="{ on: by === 'name' }" @click="order('name')">{{ t('f.name') }}<i :class="{ down }" /></button></th><th v-for="x in columns" :key="x.key" :aria-sort="x.sort ? aria(x.sort) : undefined"><button v-if="x.sort" class="by" :class="{ on: by === x.sort }" @click="order(x.sort)">{{ t(x.name) }}<i :class="{ down }" /></button><template v-else>{{ t(x.name) }}</template></th></tr></thead>
         <tbody><tr v-for="c in data.items" :key="c.id" :class="{ chosen: choosing && picked.has(c.id) }" @click="enter(c)" @contextmenu.prevent="rightClick(c, $event)">
           <td v-if="choosing" class="tick"><input type="checkbox" :checked="picked.has(c.id)" :aria-label="c.name" @click.stop @change="toggle(c.id)" /></td><td><RouterLink :to="`/customers/${c.id}`" class="name" @click.capture.stop="follow(c, $event)"><Mark :text="c.name" :q="val('q')" :span="c.span" /></RouterLink> <span v-if="c.referral_count" class="small muted">{{ t('customers.introduced', { n: c.referral_count }) }}</span><br /><Chips :stage="c.stage" :tags="c.tag_ids" /><div v-for="[k, v, s] in also(c)" :key="k" class="small muted">{{ t(k) }} <Mark :text="v" :q="val('q')" :span="s" /></div></td>
-          <td v-for="x in columns" :key="x.key" :class="{ num: ['phone', 'wechat', 'wedding'].includes(x.key), 'num muted': x.key === 'created' || x.key === 'updated', long: x.key === 'notes' }" :title="x.key === 'notes' ? c.notes : undefined"><Mark v-if="x.key === 'phone'" :text="c.phone" :q="val('q')" /><template v-else>{{ cell(c, x.key) }}</template>
+          <td v-for="x in columns" :key="x.key" :class="{ num: ['phone', 'wechat', 'wedding'].includes(x.key), 'num muted': x.key === 'created' || x.key === 'updated', long: x.key === 'notes' }" :title="x.key === 'notes' ? c.notes : undefined"><Mark v-if="x.key === 'phone'" :text="c.phone" :q="val('q')" /><template v-else-if="DATES[x.key] && !fixed"><div v-if="isDating(c, x.key)" class="dating" @click.stop @focusout="leave" @keydown.esc.capture="dating = null"><DateInput auto :model-value="dayOf(c, x.key)" :label="t(x.name)" :max="x.key === 'created' ? iso(new Date()) : undefined" :required="x.key === 'created'" @update:model-value="setDate(c, x.key, $event)" /></div>
+              <button v-else type="button" class="day" :title="t('customers.set_date', { field: t(x.name) })" @click.stop="dating = { id: c.id, key: x.key }">{{ cell(c, x.key) || '—' }}</button></template>
+            <template v-else>{{ cell(c, x.key) }}</template>
             <div v-if="x.key === 'source' && under(c)" class="small muted">{{ under(c) }}</div></td></tr></tbody>
       </table></div>
       <ul class="list phone"><li v-for="c in data.items" :key="c.id" @contextmenu.prevent="rightClick(c, $event)"><RouterLink class="item" :class="{ chosen: choosing && picked.has(c.id) }" :to="`/customers/${c.id}`" @click.capture="follow(c, $event)">
@@ -153,6 +168,9 @@ function arrange(e: MouseEvent) {
 .columns { position: fixed; inset: auto; margin: 0; padding: 8px; min-width: 170px; max-height: calc(100dvh - 16px); overflow: auto; border: 0; border-radius: var(--r-l); background: var(--surface); color: var(--ink); box-shadow: var(--lift), 0 0 0 1px var(--line); }
 .columns .check { display: flex; align-items: center; padding: 7px 10px; border-radius: var(--r-s); cursor: pointer; } .columns .check:hover { background: var(--sunken); } .columns input { margin: 0; } .columns .btn { width: 100%; }
 td.long { max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+.day { margin: -7px -10px; padding: 7px 10px; border: 0; border-radius: var(--r-s); background: none; color: inherit; font: inherit; cursor: pointer; transition: background .15s, color .15s; }
+.day:hover, .day:focus-visible { background: var(--hi); color: var(--ink); box-shadow: inset 0 0 0 1px var(--line); }
+.dating { width: 166px; margin: -8px -11px; }
 .total { font-weight: 400; font-size: 16px; }
 .filters { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; }
 .filters select { width: auto; max-width: 170px; }

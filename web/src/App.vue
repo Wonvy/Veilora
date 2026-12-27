@@ -27,12 +27,12 @@ const DAILY = [['/', 'home'], ['/customers', 'people'], ['/orders', 'orders', 'o
 const { order: sorted, held, shift, on: sorting, click: dropped } = useSort('nav', DAILY.map(([p]) => p))
 const groups = computed(() => [
   { name: '', items: sorted.value.map((p) => DAILY.find((x) => x[0] === p)!) },
-  { name: 'nav.insights', items: [['/board', 'board'], ['/graph', 'graph'], ...(isManager() && app.partners.length ? [['/commissions', 'commissions', 'print']] : [])] },
+  { name: 'nav.insights', items: [['/board', 'board'], ['/graph', 'graph'], ...(isManager() ? [[app.partners.length ? '/commissions' : '/partners', 'partners', 'shop']] : [])] },
   { name: 'nav.system', items: [['/help', 'help'], ['/settings', 'settings']] },
 ])
 const nav = computed(() => groups.value.flatMap((g) => g.items))
 const THEMES = [['light', 'sun'], ['dark', 'moon'], ['system', 'screen']] as const
-const active = (p: string) => (p === '/' ? route.path === '/' : route.path.startsWith(p) || (p === '/commissions' && route.path === '/shops'))
+const active = (p: string) => (p === '/' ? route.path === '/' : route.path.startsWith(p) || (['/commissions', '/partners'].includes(p) && ['/commissions', '/shops', '/partners'].includes(route.path)))
 // Another tab of the settings is still the same page: only what is beside the menu changes.
 const place = computed(() => (route.path.startsWith('/settings') ? '/settings' : route.path))
 const LISTS = ['/customers', '/orders', '/products']
@@ -92,7 +92,7 @@ function search() {
       </header>
       <main><RouterView :key="place" /></main>
     </div>
-    <nav class="tabs"><RouterLink v-for="[p, i, icon] in nav.filter(([p]) => !['/help', '/graph', '/board', '/commissions'].includes(p))" :key="p" :to="p" :data-tour="p === '/settings' ? 'help' : i" :class="{ on: active(p) }"><Icon :name="icon ?? i" /><span>{{ t(p === '/settings' ? 'nav.more' : `nav.${i}`) }}</span></RouterLink></nav>
+    <nav class="tabs"><RouterLink v-for="[p, i, icon] in nav.filter(([p]) => !['/help', '/graph', '/board', '/commissions', '/partners'].includes(p))" :key="p" :to="p" :data-tour="p === '/settings' ? 'help' : i" :class="{ on: active(p) }"><Icon :name="icon ?? i" /><span>{{ t(p === '/settings' ? 'nav.more' : `nav.${i}`) }}</span></RouterLink></nav>
     <StatusBar />
     <UpdateDialog v-if="update.open && update.data?.found" />
     <Tour v-if="guiding" @done="toured" />

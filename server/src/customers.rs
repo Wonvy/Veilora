@@ -356,11 +356,28 @@ pub fn save(s: &Store, id: i64, d: &CustomerData) -> Res<()> {
     partners::sync(s, id)
 }
 
+/// Sets the day a client was added, when staff enter it themselves. An unpaid lead commission counts for that day too.
+fn set_added(s: &Store, id: i64, b: &Row) -> Res<()> {
+    let Some(date) = date_of(b, "added_on")? else { return Ok(()) };
+    if date > today() {
+        return Err(field("invalid_field", "added_on"));
+    }
+    let was = s.get("SELECT created_at FROM customers WHERE id=?", p![id])?.ok_or_else(not_found)?;
+    if local_time(was.s("created_at")).starts_with(&date) {
+        return Ok(());
+    }
+    let at = on_day(was.s("created_at"), &date).ok_or_else(|| field("invalid_field", "added_on"))?;
+    s.run("UPDATE customers SET created_at=? WHERE id=?", p![at, id])?;
+    s.run("UPDATE commissions SET day=? WHERE customer_id=? AND kind='lead' AND paid_at IS NULL", p![date, id])?;
+    Ok(())
+}
+
 pub fn create(s: &Store, u: &User, body: &Value) -> Res {
     s.tx(|| {
         let d = parse(s, u, body, None)?;
         check_duplicate(s, u, &d.phone, 0, obj(body)?.is_true("allow_duplicate"))?;
         let id = insert(s, u, &d)?;
+        set_added(s, id, obj(body)?)?;
         s.audit(Some(u.id), "customer.create", &d.name)?;
         Ok(json!({ "id": id }))
     })
@@ -378,6 +395,7 @@ pub fn update(s: &Store, u: &User, id: i64, body: &Value) -> Res {
             check_duplicate(s, u, &d.phone, id, b.is_true("allow_duplicate"))?;
         }
         save(s, id, &d)?;
+        set_added(s, id, b)?;
         s.audit(Some(u.id), "customer.update", &d.name)?;
         Ok(json!({ "id": id }))
     })

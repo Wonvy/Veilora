@@ -122,6 +122,14 @@ pub fn local_time(iso: &str) -> String {
 pub fn today() -> String {
     Local::now().format("%Y-%m-%d").to_string()
 }
+/// The same time of day on another local date, for something entered later than it happened.
+pub fn on_day(iso: &str, date: &str) -> Option<String> {
+    let at = chrono::DateTime::parse_from_rfc3339(iso).ok()?.with_timezone(&Local);
+    let moved = day(date)?.and_time(at.time());
+    // An hour skipped by summer time does not exist on that day.
+    let moved = moved.and_local_timezone(Local).earliest().or_else(|| (moved + chrono::Duration::hours(1)).and_local_timezone(Local).earliest())?;
+    Some(moved.with_timezone(&Utc).to_rfc3339_opts(SecondsFormat::Millis, true))
+}
 pub fn day(date: &str) -> Option<NaiveDate> {
     NaiveDate::parse_from_str(date, "%Y-%m-%d").ok()
 }

@@ -5,7 +5,7 @@ import { addDays, addMonths, iso, readDay, weeks } from '../days'
 import { date, dayLabel, monthLabel, monthShort, t, weekday, yearLabel } from '../i18n'
 import { touching } from '../store'
 import Icon from './Icon.vue'
-const props = defineProps<{ modelValue: string | null; label: string; month?: boolean; min?: string; required?: boolean }>()
+const props = defineProps<{ modelValue: string | null; label: string; month?: boolean; min?: string; max?: string; required?: boolean; /** Opens by itself, where a text turned into this field. */ auto?: boolean }>()
 const emit = defineEmits<{ 'update:modelValue': [v: string] }>()
 const root = ref<HTMLElement>(), input = ref<HTMLInputElement>(), pop = ref<HTMLElement>()
 const value = computed(() => props.modelValue ?? '')
@@ -14,19 +14,26 @@ const text = ref(show(value.value)), open = ref(false), today = ref(iso(new Date
 /** The month in view, the day the arrow keys are on, and whether months are offered instead of days. */
 const view = ref(''), at = ref(''), months = ref(false)
 const early = (v: string) => !!props.min && v < props.min.slice(0, v.length)
+const late = (v: string) => !!props.max && v > props.max.slice(0, v.length)
 const reset = () => { text.value = show(value.value); check() }
 function check() {
   const typed = text.value.trim(), v = typed === show(value.value) ? value.value : readDay(typed, props.month)
-  input.value?.setCustomValidity(!typed ? '' : !v ? t(props.month ? 'date.bad_month' : 'date.bad') : early(v) ? t('date.early', { date: show(props.min!) }) : '')
+  input.value?.setCustomValidity(!typed ? '' : !v ? t(props.month ? 'date.bad_month' : 'date.bad') : early(v) ? t('date.early', { date: show(props.min!) }) : late(v) ? t('date.late', { date: show(props.max!) }) : '')
   return v
 }
-watch([value, () => props.min, () => show(value.value)], reset)
-onMounted(check)
+watch([value, () => props.min, () => props.max, () => show(value.value)], reset)
+const native = ref<HTMLInputElement>()
+onMounted(() => {
+  check()
+  if (!props.auto) return
+  if (native.value) { native.value.focus(); try { native.value.showPicker() } catch { /* the field itself can still be used */ } }
+  else { input.value!.focus(); input.value!.select(); reveal() }
+})
 function choose(v: string) { if (v !== value.value) emit('update:modelValue', v); text.value = show(v); close(); nextTick(reset) }
 /** A slip of the pen stays visible in a form, which then cannot be saved. A filter goes back to what it was. */
 function commit() {
   const v = check()
-  if ((v && !early(v)) || !text.value.trim()) { if (v !== value.value) emit('update:modelValue', v); nextTick(reset) }
+  if ((v && !early(v) && !late(v)) || !text.value.trim()) { if (v !== value.value) emit('update:modelValue', v); nextTick(reset) }
   else if (!input.value!.form) reset()
 }
 function typing() { const v = check(); if (v && open.value) look(v) }
@@ -80,7 +87,7 @@ const esc = (e: KeyboardEvent) => { if (!open.value) return; e.preventDefault();
 const left = (e: FocusEvent) => { if (e.relatedTarget && !root.value!.contains(e.relatedTarget as Node)) close() }
 </script>
 <template>
-  <div v-if="touching" class="date"><input class="input" :class="{ set: value }" :type="month ? 'month' : 'date'" :value="value" :min="min" :required="required" :aria-label="label" @change="emit('update:modelValue', ($event.target as HTMLInputElement).value)" /></div>
+  <div v-if="touching" class="date"><input ref="native" class="input" :class="{ set: value }" :type="month ? 'month' : 'date'" :value="value" :min="min" :max="max" :required="required" :aria-label="label" @change="emit('update:modelValue', ($event.target as HTMLInputElement).value)" /></div>
   <div v-else ref="root" class="date" @keydown.esc="esc" @focusout="left">
     <input ref="input" v-model="text" class="input" :class="{ set: value }" type="text" autocomplete="off" maxlength="30" :required="required" :aria-label="label" aria-haspopup="dialog" :aria-expanded="open" :placeholder="t(month ? 'date.month' : 'date.day')"
       @click="reveal" @input="typing" @change="commit" @keydown.down.prevent="enter" @keydown.enter="close" />
@@ -92,10 +99,10 @@ const left = (e: FocusEvent) => { if (e.relatedTarget && !root.value!.contains(e
       <div class="cells" :class="{ months }" @keydown="move">
         <template v-if="!months"><span v-for="d in grid.slice(0, 7)" :key="`w${d}`" class="wd">{{ weekday(d) }}</span></template>
         <button v-for="d in grid" :key="d" type="button" class="cell num" :class="{ out: !months && !d.startsWith(view), today: d === now || (months && d === today.slice(0, 7)), on: d === value || (months && d === value.slice(0, 7)) }"
-          :disabled="early(d)" :tabindex="d === (months ? view : at) ? 0 : -1" :aria-pressed="d === value" :aria-label="months ? monthLabel(`${d}-01`) : dayLabel(d)" @click="pick(d)">{{ months ? monthShort(`${d}-01`) : +d.slice(8) }}</button>
+          :disabled="early(d) || late(d)" :tabindex="d === (months ? view : at) ? 0 : -1" :aria-pressed="d === value" :aria-label="months ? monthLabel(`${d}-01`) : dayLabel(d)" @click="pick(d)">{{ months ? monthShort(`${d}-01`) : +d.slice(8) }}</button>
       </div>
       <footer><button v-if="!required" type="button" class="btn bare" :disabled="!value && !text" @click="choose('')">{{ t('date.clear') }}</button>
-        <button type="button" class="btn bare now" :disabled="early(now)" @click="choose(now)">{{ t(month ? 'date.this_month' : 'today') }}</button></footer>
+        <button type="button" class="btn bare now" :disabled="early(now) || late(now)" @click="choose(now)">{{ t(month ? 'date.this_month' : 'today') }}</button></footer>
     </div>
   </div>
 </template>
