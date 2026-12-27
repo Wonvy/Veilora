@@ -8,9 +8,12 @@ pub mod db;
 mod excel;
 mod goods;
 mod http;
+mod merge;
 mod orders;
+mod partners;
 mod pinyin;
 mod remote;
+mod reports;
 pub mod updates;
 pub mod util;
 

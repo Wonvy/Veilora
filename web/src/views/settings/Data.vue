@@ -3,8 +3,8 @@ import { reactive, ref } from 'vue'
 import { post } from '../../api'
 import { has, t } from '../../i18n'
 import { boot, useAction } from '../../store'
-const FIELDS = ['name', 'phone', 'wechat', 'partner_name', 'wedding_date', 'source', 'referrer', 'category', 'tags', 'owner', 'stage', 'next_follow_at', 'notes']
-const NAMES: Record<string, string> = { source: 'source_id', referrer: 'referrer_id', owner: 'owner_id' }
+const FIELDS = ['name', 'phone', 'wechat', 'partner_name', 'wedding_date', 'source', 'referrer', 'partner_shop', 'partner_staff_name', 'tags', 'owner', 'stage', 'notes']
+const NAMES: Record<string, string> = { source: 'source_id', referrer: 'referrer_id', owner: 'owner_id', partner_staff_name: 'partner_staff_id' }
 const fname = (f: string) => t(`f.${NAMES[f] ?? f}`)
 const { busy, run } = useAction()
 const sheet = ref<{ headers: string[]; rows: string[][] } | null>(null)

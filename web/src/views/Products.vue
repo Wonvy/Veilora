@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import DateInput from '../components/DateInput.vue'
 import { get } from '../api'
 import ProductForm from '../components/ProductForm.vue'
 import Mark from '../components/Mark.vue'
@@ -25,7 +26,7 @@ const filtered = computed(() => ['q', 'type', 'state', 'from', 'low'].some(val))
     <div class="row between"><h1>{{ t('nav.products') }} <span v-if="data" class="muted num total">{{ data.total }}</span></h1><button v-if="isManager()" class="btn main" @click="adding = true">{{ t('product.add') }}</button></div>
     <div class="row filters"><select :value="val('type')" :aria-label="t('f.product_type')" @change="set({ type: pick($event) })"><option value="">{{ t('f.product_type') }}</option><option v-for="x in TYPES" :key="x" :value="x">{{ t(`ptype.${x}`) }}</option></select>
       <select :value="val('state')" :aria-label="t('f.state')" @change="set({ state: pick($event) })"><option value="">{{ t('products.current') }}</option><option v-for="x in ['active', 'maintenance', 'sold', 'retired']" :key="x" :value="x">{{ t(`pstate.${x}`) }}</option></select>
-      <span class="row span"><span class="small muted">{{ t('products.free_on') }}</span><input class="input" type="date" :value="val('from')" :aria-label="t('f.pickup_date')" @change="setFrom(pick($event))" /><input v-if="val('from')" class="input" type="date" :value="val('to')" :min="val('from')" :aria-label="t('f.return_date')" @change="set({ to: pick($event) })" /></span>
+      <span class="row span"><span class="small muted">{{ t('products.free_on') }}</span><DateInput :model-value="val('from')" :label="t('f.pickup_date')" @update:model-value="setFrom" /><DateInput v-if="val('from')" :model-value="val('to')" :min="val('from')" :label="t('f.return_date')" @update:model-value="set({ to: $event })" /></span>
       <label class="check"><input type="checkbox" :checked="!!val('low')" @change="set({ low: val('low') ? '' : '1' })" />{{ t('products.low') }}</label>
       <button v-if="filtered" class="btn bare" @click="router.replace({ query: {} })">{{ t('filter.clear') }}</button></div>
     <p v-if="error" class="note bad">{{ error }}</p>
@@ -41,10 +42,12 @@ const filtered = computed(() => ['q', 'type', 'state', 'from', 'low'].some(val))
   </div>
 </template>
 <style scoped>
-.total { font-weight: 400; font-size: 16px; } .filters select, .filters input[type=date] { width: auto; } .filters .check { align-items: center; } .filters .check input { margin: 0; } .pager { justify-content: center; }
-.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: 24px; }
-.card { display: flex; flex-direction: column; color: inherit; } .card:hover { text-decoration: none; } .card:hover b { text-decoration: underline; }
-.card img, .none { width: 100%; aspect-ratio: 4 / 5; object-fit: cover; border-radius: var(--r); background: var(--sunken); } .none { display: grid; place-items: center; color: var(--muted); }
+.total { font-weight: 400; font-size: 16px; } .filters select { width: auto; } .span { padding-left: 10px; } .span .date { width: 140px; } .filters .check { align-items: center; } .filters .check input { margin: 0; } .pager { justify-content: center; }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 18px; }
+.card { display: flex; flex-direction: column; color: inherit; } .card:hover { text-decoration: none; } .card :is(img, .none) { transition: box-shadow .25s, translate .25s; } .card b { transition: color .15s; }
+@media (hover: hover) { .card:hover :is(img, .none) { box-shadow: var(--raise); translate: 0 -3px; } .card:hover b { color: var(--accent); } }
+.card:active :is(img, .none) { translate: 0; box-shadow: none; }
+.card img, .none { width: 100%; aspect-ratio: 4 / 5; object-fit: cover; border-radius: var(--r-photo); background: var(--sunken); } .none { display: grid; place-items: center; color: var(--muted); }
 .info { display: grid; gap: 2px; padding: 10px 0 12px; overflow-wrap: anywhere; } .tags { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 2px; }
-@media (max-width: 760px) { .cards { grid-template-columns: 1fr 1fr; gap: 10px; } .span { width: 100%; flex-wrap: nowrap; } .span .input { min-width: 0; flex: 1; padding: 7px; } .filters select { width: calc(50% - 11px); } }
+@media (max-width: 760px) { .cards { grid-template-columns: 1fr 1fr; gap: 10px; } .span { width: 100%; flex-wrap: nowrap; } .span .date { min-width: 0; flex: 1; } .filters select { width: calc(50% - 11px); } }
 </style>

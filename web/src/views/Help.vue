@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { t } from '../i18n'
 import { app } from '../store'
-const TOPICS = ['start', 'add', 'search', 'follow', 'labels', 'calendar', 'visit', 'goods', 'order', 'money', 'referral', 'reward', 'import', 'mobile', 'remote', 'users', 'brand', 'language', 'backup', 'update', 'problems']
+const TOPICS = ['start', 'add', 'search', 'labels', 'calendar', 'board', 'print', 'visit', 'goods', 'order', 'money', 'referral', 'reward', 'commission', 'import', 'mobile', 'remote', 'users', 'brand', 'language', 'backup', 'update', 'problems']
 const route = useRoute(), router = useRouter()
 const guide = async () => { await router.push('/'); app.toured = false }
 const q = ref('')

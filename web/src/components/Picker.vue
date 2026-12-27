@@ -43,6 +43,6 @@ const pick = (h?: Hit) => { if (h) { emit('update:modelValue', h); q.value = '' 
 <style scoped>
 .picked { display: flex; align-items: center; background: var(--sunken); border-radius: var(--r); padding-left: 11px; min-height: 38px; }
 .hits { box-shadow: 0 6px 24px #0002; border-radius: var(--r); margin-top: 4px; max-height: 220px; overflow: auto; }
-.at { background: var(--sunken); }
+.at { background: var(--hi); }
 p { margin-top: 6px; }
 </style>

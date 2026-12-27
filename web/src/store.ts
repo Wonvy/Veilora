@@ -1,18 +1,24 @@
-import { onMounted, onUnmounted, reactive, ref } from 'vue'
+import { onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { get } from './api'
 import { errorText, loadLocale, packs, t } from './i18n'
 
 export interface Label { id: number; kind: 'category' | 'tag'; name: string; color: string }
-export interface Source { id: number; code: string | null; name: string; is_referral: number; active: number }
+export interface Source { id: number; code: string | null; name: string; is_referral: number; is_partner: number; active: number }
+export interface Partner { id: number; name: string; active: number; lead_fee?: number; staff: { id: number; name: string; active: number }[] }
 export type Role = 'owner' | 'manager' | 'sales'
 
 export const app = reactive({
   ready: false, failed: '', fresh: false, toured: true, version: '', update: '', needs_setup: false, can_setup: false,
-  branding: { name: 'Veilora', color: '#695a3b', logo: null as string | null },
+  branding: { name: 'Veilora', color: '#c2c0bc', logo: null as string | null },
   user: null as { id: number; username: string; name: string; role: Role } | null,
-  sources: [] as Source[], labels: [] as Label[], users: [] as { id: number; name: string }[],
+  sources: [] as Source[], labels: [] as Label[], partners: [] as Partner[], users: [] as { id: number; name: string }[],
 })
 export const STAGES = ['new', 'following', 'appointed', 'visited', 'won', 'lost']
+/** Clients chosen in the list. They stay chosen from page to page, and until the tab is closed. */
+export const picked = reactive(new Set<number>(JSON.parse(sessionStorage.getItem('picked') ?? '[]')))
+watch(picked, () => sessionStorage.setItem('picked', JSON.stringify([...picked])))
+/** As many as the server takes at once. */
+export const MOST = 500
 export const RELATIONS = ['partner', 'family', 'friend', 'bestie', 'colleague', 'other']
 export const COLORS = ['red', 'orange', 'amber', 'green', 'teal', 'blue', 'pink', 'gray']
 
@@ -29,7 +35,7 @@ export async function boot() {
     const b = await get('/api/boot')
     packs.value = b.languages
     await loadLocale()
-    Object.assign(app, { sources: [], labels: [], users: [] }, b, { ready: true, failed: '' })
+    Object.assign(app, { sources: [], labels: [], partners: [], users: [], update: '' }, b, { ready: true, failed: '' })
     applyBrand()
   } catch (e) {
     app.failed = errorText(e)
@@ -53,12 +59,12 @@ export function applyBrand(color = app.branding.color) {
   const c = rgb(color), surface = dark.value ? mix(rgb('#1d1d1d'), c, 0.07) : rgb('#ffffff'), far = dark.value ? rgb('#ffffff') : rgb('#000000')
   const gray = Math.max(...c) - Math.min(...c) < 16
   const fill = dark.value && gray ? rgb('#e4e4e4') : readable(c, surface, far, 1.8)
-  const accent = dark.value && gray ? rgb('#ededed') : readable(c, surface, far, 4.8)
-  // The default comes with its own cream; any other color tints the page with itself.
-  const cream = color.toLowerCase() === '#695a3b'
+  const accent = dark.value && gray ? rgb('#ededed') : readable(c, dark.value ? surface : rgb('#f0f0f0'), far, 4.8)
+  // By day the page is almost white with a breath of the theme color, and pure white is what stands out on it.
+  const paper = (hex: string) => mix(rgb(hex), c, 0.02)
   const tones: Record<string, Rgb> = dark.value
-    ? { bg: mix(rgb('#151515'), c, 0.06), surface, tint: mix(rgb('#1a1a1a'), c, 0.09), sunken: mix(rgb('#282828'), c, 0.08), line: mix(rgb('#2b2b2b'), c, 0.09) }
-    : { bg: surface, surface, tint: cream ? rgb('#f9f0e3') : mix(surface, c, 0.07), sunken: cream ? rgb('#f8f4ec') : mix(surface, c, 0.055), line: mix(surface, c, 0.13) }
+    ? { bg: mix(rgb('#151515'), c, 0.06), surface, tint: surface, sunken: mix(rgb('#282828'), c, 0.08), line: mix(rgb('#333333'), c, 0.09) }
+    : { bg: paper('#f8f8f8'), surface, tint: surface, sunken: paper('#f0f0f0'), line: paper('#e4e4e4') }
   const s = document.documentElement.style
   for (const k in tones) s.setProperty(`--${k}`, `rgb(${tones[k]})`)
   s.setProperty('--fill', `rgb(${fill})`)
@@ -67,6 +73,9 @@ export function applyBrand(color = app.branding.color) {
   document.title = name
   for (const id of ['favicon', 'touch-icon']) document.getElementById(id)?.setAttribute('href', logoUrl())
 }
+
+/** The theme color as ink on white paper, whatever the screen looks like. */
+export const paperAccent = () => `rgb(${readable(rgb(app.branding.color), rgb('#ffffff'), rgb('#000000'), 4.8)})`
 
 export type Theme = 'system' | 'light' | 'dark'
 export const theme = ref<Theme>((localStorage.getItem('theme') as Theme) ?? 'system')

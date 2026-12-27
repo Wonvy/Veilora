@@ -77,7 +77,7 @@ const go = (id?: number) => router.push({ path: '/graph', query: id ? { focus: i
   </div>
 </template>
 <style scoped>
-.graph-page { height: calc(100dvh - 63px); padding: 20px 32px; display: flex; flex-direction: column; gap: 12px; }
+.graph-page { height: calc(100dvh - 63px - var(--status)); padding: 20px 32px; display: flex; flex-direction: column; gap: 12px; }
 .bar { display: flex; gap: 14px; align-items: center; }
 .find { position: relative; flex: 1; max-width: 320px; margin-left: auto; }
 .find :deep(.hits) { position: absolute; z-index: 4; width: 100%; background: var(--surface); box-shadow: var(--lift); }

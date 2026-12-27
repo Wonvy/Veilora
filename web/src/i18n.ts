@@ -64,5 +64,9 @@ const fmt = (o: Intl.DateTimeFormatOptions) => (s: string | null | undefined) =>
 export const date = fmt({ year: 'numeric', month: 'short', day: 'numeric' })
 export const dayLabel = fmt({ month: 'long', day: 'numeric', weekday: 'long' })
 export const monthLabel = fmt({ year: 'numeric', month: 'long' })
+export const monthShort = fmt({ month: 'short' })
+export const yearLabel = fmt({ year: 'numeric' })
+/** A year (2026) or a month (2026-05), as filters carry it; nothing for anything else. */
+export const periodLabel = (s: string) => (/^\d{4}$/.test(s) ? yearLabel(`${s}-01-01`) : /^\d{4}-(0[1-9]|1[0-2])$/.test(s) ? monthLabel(`${s}-01`) : '')
 export const weekday = fmt({ weekday: 'short' })
 export const dateTime = fmt({ year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })

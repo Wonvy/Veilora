@@ -1,27 +1,23 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { get } from '../api'
 import Icon from '../components/Icon.vue'
 import Chips from '../components/Chips.vue'
+import Peek from '../components/Peek.vue'
+import { addMonths, iso, weeks } from '../days'
 import { appointment, dayLabel, monthLabel, t, weekday } from '../i18n'
 import { useLoad } from '../store'
 interface Ev { id: number; name: string; stage: string; date: string; type: string; time?: string; appointment?: string; is_order?: number }
-const KINDS = ['appointment', 'pickup', 'return', 'follow', 'wedding']
+const KINDS = ['appointment', 'pickup', 'return', 'wedding']
 const route = useRoute(), router = useRouter()
-const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 const month = computed(() => (/^\d{4}-\d{2}$/.test(String(route.query.m)) ? String(route.query.m) : iso(new Date()).slice(0, 7)))
-const days = computed(() => {
-  const [y, m] = month.value.split('-').map(Number)
-  const lead = (new Date(y, m - 1, 1).getDay() + 6) % 7
-  const n = Math.ceil((lead + new Date(y, m, 0).getDate()) / 7) * 7
-  return Array.from({ length: n }, (_, i) => iso(new Date(y, m - 1, 1 - lead + i)))
-})
+const days = computed(() => weeks(month.value))
 const { data, error, load } = useLoad(() => get<{ today: string; events: Ev[] }>(`/api/calendar?from=${days.value[0]}&to=${days.value.at(-1)}`))
 const picked = ref(iso(new Date()))
 watch(month, (m) => { if (route.path !== '/calendar') return; load(); if (!picked.value.startsWith(m)) picked.value = `${m}-01` })
 const on = (d: string) => data.value?.events.filter((e) => e.date === d) ?? []
-const go = (n: number) => { const [y, m] = month.value.split('-').map(Number); router.replace({ query: { m: iso(new Date(y, m - 1 + n, 1)).slice(0, 7) } }) }
+const go = (n: number) => router.replace({ query: { m: addMonths(month.value, n) } })
 let from: Touch | null = null
 const down = (e: TouchEvent) => { from = e.touches.length === 1 ? e.touches[0] : null }
 /** A sideways swipe turns the month like a page. */
@@ -31,6 +27,25 @@ const up = (e: TouchEvent) => {
   from = null
   if (Math.abs(x) > 60 && Math.abs(x) > 2 * Math.abs(y)) go(x < 0 ? 1 : -1)
 }
+/** What the mouse rests on. Each record is asked for once, until the calendar loads again. */
+const peek = shallowRef<{ entry: Ev; client: any; order: any; at: DOMRect } | null>(null)
+const known = new Map<string, Promise<any>>()
+const fetched = (url: string) => { if (!known.has(url)) known.set(url, get(url).catch(() => { known.delete(url); return null })); return known.get(url)! }
+let wait = 0, turn = 0, under: HTMLElement | null = null
+const leave = () => { clearTimeout(wait); turn++; under = null; peek.value = null }
+function enter(e: PointerEvent, entry: Ev) {
+  if (e.pointerType === 'touch') return
+  leave()
+  const el = (under = e.currentTarget as HTMLElement), mine = turn
+  wait = window.setTimeout(async () => {
+    const order = entry.is_order ? await fetched(`/api/orders/${entry.id}`) : null, id = entry.is_order ? order?.customer_id : entry.id
+    const client = id ? await fetched(`/api/customers/${id}`) : null
+    if (mine === turn && el.isConnected) peek.value = { entry, client, order, at: el.getBoundingClientRect() }
+  }, 180)
+}
+// The page also loads again by itself; what is being read stays, unless its entry is gone.
+watch(data, async () => { known.clear(); await nextTick(); if (under && !under.isConnected) leave() })
+onUnmounted(leave)
 const now = () => { picked.value = iso(new Date()); router.replace({ query: {} }) }
 </script>
 <template>
@@ -42,24 +57,25 @@ const now = () => { picked.value = iso(new Date()); router.replace({ query: {} }
       <span v-for="d in days.slice(0, 7)" :key="d" class="wd small muted">{{ weekday(d) }}</span>
       <button v-for="d in days" :key="d" class="day" :class="{ out: !d.startsWith(month), today: d === data?.today, on: d === picked }" :aria-label="`${dayLabel(d)} ${on(d).length}`" @click="picked = d">
         <span class="n num">{{ +d.slice(8) }}</span>
-        <span v-for="e in on(d).slice(0, 3)" :key="e.type + e.id + (e.time ?? '')" class="ev chip" :class="`e-${e.type}`">{{ e.name }}</span>
+        <span v-for="e in on(d).slice(0, 3)" :key="e.type + e.id + (e.time ?? '')" class="ev chip" :class="`e-${e.type}`" @pointerenter="enter($event, e)" @pointerleave="leave">{{ e.name }}</span>
         <span v-if="on(d).length > 3" class="small muted more">+{{ on(d).length - 3 }}</span>
         <span class="dots"><i v-for="ty in new Set(on(d).map((e) => e.type))" :key="ty" :class="`e-${ty}`" /></span>
       </button>
     </div>
     <p class="row small muted"><span v-for="k in KINDS" :key="k" class="chip" :class="`e-${k}`">{{ t(`cal.${k}`) }}</span></p>
     <section class="panel"><header><h2>{{ dayLabel(picked) }}</h2></header>
-      <ul class="list"><li v-for="e in on(picked)" :key="e.type + e.id + (e.time ?? '')"><RouterLink class="item" :to="e.is_order ? `/orders/${e.id}` : `/customers/${e.id}`"><span class="chip" :class="`e-${e.type}`">{{ appointment(e) }}</span><b class="grow">{{ e.name }}</b><span v-if="e.time" class="num muted">{{ e.time }}</span><Chips v-if="e.stage" :stage="e.stage" /></RouterLink></li></ul>
+      <ul class="list"><li v-for="e in on(picked)" :key="e.type + e.id + (e.time ?? '')"><RouterLink class="item" :to="e.is_order ? `/orders/${e.id}` : `/customers/${e.id}`" @pointerenter="enter($event, e)" @pointerleave="leave"><span class="chip" :class="`e-${e.type}`">{{ appointment(e) }}</span><b class="grow">{{ e.name }}</b><span v-if="e.time" class="num muted">{{ e.time }}</span><Chips v-if="e.stage" :stage="e.stage" /></RouterLink></li></ul>
       <p v-if="!on(picked).length" class="empty">{{ t('cal.none') }}</p></section>
+    <Peek v-if="peek" :key="peek.entry.type + peek.entry.id + peek.at.top" v-bind="peek" @close="leave" />
   </div>
 </template>
 <style scoped>
 .cal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
 .wd { text-align: center; padding: 8px 0; }
-.day { display: flex; flex-direction: column; align-items: stretch; gap: 3px; min-height: 104px; padding: 6px; border: 0; border-top: 1px solid var(--line); background: none; text-align: left; }
-@media (hover: hover) { .day:hover { background: var(--sunken); } }
+.day { display: flex; flex-direction: column; align-items: stretch; gap: 3px; min-height: 104px; padding: 6px; border: 0; border-top: 1px solid var(--line); background: none; text-align: left; transition: background .15s, box-shadow .15s; }
+@media (hover: hover) { .day:hover { background: color-mix(in srgb, var(--hi) 55%, transparent); } }
 .day:focus-visible { outline-offset: -2px; }
-.day.on { background: var(--sunken); }
+.day.on { background: var(--hi); box-shadow: var(--rest); border-radius: var(--r-s); }
 .out .n { opacity: .4; }
 .n { width: 26px; height: 26px; display: grid; place-items: center; border-radius: 50%; }
 .today .n { background: var(--fill); color: var(--on-fill); font-weight: 600; opacity: 1; }

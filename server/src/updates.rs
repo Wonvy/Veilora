@@ -1,7 +1,7 @@
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
@@ -31,6 +31,8 @@ struct State {
     state: &'static str,
     progress: u64,
     error: String,
+    /// When this run of the server last got an answer.
+    looked: Option<Instant>,
 }
 /// Finds and downloads new versions. The program window that runs this server checks the
 /// signature and switches versions; without it, updates are only announced.
@@ -55,13 +57,18 @@ pub fn tell(message: Value) {
 impl Updates {
     pub fn new(shell: bool) -> Self {
         let base = std::env::var("VEILORA_UPDATE_URL").unwrap_or_else(|_| env!("VEILORA_UPDATES_BASE").into());
-        Updates { base: base.trim_end_matches('/').into(), shell, state: Arc::new(Mutex::new(State { found: None, state: "idle", progress: 0, error: String::new() })) }
+        Updates { base: base.trim_end_matches('/').into(), shell, state: Arc::new(Mutex::new(State { found: None, state: "idle", progress: 0, error: String::new(), looked: None })) }
     }
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
     pub fn found(&self) -> Option<String> {
         self.lock().found.as_ref().map(|f| f.version.clone())
+    }
+    /// The new version to point out, unless the owner chose to skip it.
+    pub fn news(&self, store: &Store) -> Res<Option<String>> {
+        let skipped = store.setting("update_skipped")?;
+        Ok(self.found().filter(|v| skipped != v.as_str()))
     }
     /// The window refused the downloaded file.
     pub fn rejected(&self, code: &str) {
@@ -71,12 +78,13 @@ impl Updates {
 
     pub fn info(&self, store: &Store) -> Res {
         let (auto, checked) = (store.setting("update_check")? != false, store.setting("update_checked")?);
+        let skipped = store.setting("update_skipped")?;
         let s = self.lock();
         let f = s.found.as_ref();
         Ok(json!({
             "version": VERSION, "auto": auto, "checked_at": checked, "page": f.map_or("", |f| &f.page),
             "found": f.map(|f| json!({ "version": f.version, "notes": f.notes })), "can_install": self.shell && f.is_some_and(|f| !f.file.is_empty()),
-            "state": s.state, "progress": s.progress, "error": s.error, "failed": std::env::var("VEILORA_UPDATE_FAILED").unwrap_or_default(),
+            "skipped": f.is_some_and(|f| skipped == f.version.as_str()), "state": s.state, "progress": s.progress, "error": s.error, "failed": std::env::var("VEILORA_UPDATE_FAILED").unwrap_or_default(),
         }))
     }
 
@@ -95,7 +103,9 @@ impl Updates {
                 return Err(fail("update_offline").status(502));
             }
         };
-        self.lock().found = self.read(&r);
+        let found = self.read(&r);
+        let mut s = self.lock();
+        (s.found, s.looked) = (found, Some(Instant::now()));
         Ok(())
     }
 
@@ -158,12 +168,11 @@ impl Updates {
         Ok(path)
     }
 
-    /// Whether it is time for the daily look.
+    /// Whether it is time for the daily look. What was found is not kept, so a restart looks again;
+    /// and a version found earlier, perhaps skipped, must not hide the one after it.
     pub fn due(&self, store: &Store) -> Res<bool> {
-        let last = store.setting("update_checked")?;
-        let waited = chrono::Utc::now().timestamp_millis() - millis(last.as_str().unwrap_or(""));
         let s = self.lock();
-        Ok(!self.base.is_empty() && store.setting("update_check")? != false && s.state == "idle" && (last.is_null() || (s.found.is_none() && waited > 86_400_000)))
+        Ok(!self.base.is_empty() && store.setting("update_check")? != false && s.state == "idle" && s.looked.is_none_or(|t| t.elapsed() > Duration::from_secs(86_400)))
     }
 }
 
@@ -177,6 +186,30 @@ mod tests {
         for (a, b) in [("1.0.0", "1.0.0"), ("1.0.0", "1.0.1"), ("junk", "1.0.0"), ("1.9.9", "2.0.0"), ("2.0", "1.0.0"), ("2.0.0-x", "1.0.0")] {
             assert!(!newer(a, b), "{a} {b}");
         }
+    }
+
+    #[test]
+    fn a_skipped_version_is_quiet_until_the_next_one() {
+        let dir = std::env::temp_dir().join(format!("veilora-skip-{}", std::process::id()));
+        let store = Store::new(&dir).unwrap();
+        let mut u = Updates::new(true);
+        u.base = "https://example.test/x".into();
+        let publish = |v: &str| u.lock().found = u.read(&json!({ "version": v }));
+        publish("99.0.0");
+        assert_eq!(u.news(&store).unwrap().as_deref(), Some("99.0.0"));
+        store.set_setting("update_skipped", &"99.0.0".into()).unwrap();
+        assert_eq!(u.news(&store).unwrap(), None);
+        let info = u.info(&store).unwrap();
+        assert!(info["skipped"] == true && info["found"]["version"] == "99.0.0");
+        publish("99.0.1");
+        assert_eq!(u.news(&store).unwrap().as_deref(), Some("99.0.1"));
+        assert_eq!(u.info(&store).unwrap()["skipped"], false);
+        // A check that already happened does not repeat at once, whatever it found.
+        assert!(u.due(&store).unwrap());
+        u.lock().looked = Some(Instant::now());
+        assert!(!u.due(&store).unwrap());
+        drop(store);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

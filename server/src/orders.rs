@@ -7,7 +7,7 @@ use crate::db::{Sql, Store};
 use crate::goods::{self, rules};
 use crate::pinyin::{name_span, pinyin_query};
 use crate::util::*;
-use crate::{customers, p};
+use crate::{customers, p, partners};
 
 const PAY_TYPES: [&str; 5] = ["pay", "refund", "deposit_in", "deposit_out", "deposit_keep"];
 const METHODS: [&str; 5] = ["cash", "wechat", "alipay", "card", "other"];
@@ -58,6 +58,7 @@ fn settle(s: &Store, id: i64) -> Res<(i64, i64)> {
     };
     s.run("UPDATE orders SET due=?,paid=?,held=?,status=?,updated_at=?,version=version+1 WHERE id=?", p![due, paid, held, status, now(), id])?;
     reward(s, &o, net, status != "cancelled" && net > 0 && paid >= due)?;
+    partners::sync(s, o.i("customer_id"))?;
     Ok((paid, held))
 }
 
@@ -360,21 +361,23 @@ pub fn cancel(s: &Store, u: &User, id: i64, body: &Value) -> Res {
     })
 }
 
-pub fn list(s: &Store, u: &User, q: &Row) -> Res {
+/// The digits typed into the search, when they may be part of a phone number.
+fn digits(t: &str) -> Option<String> {
+    Some(normalize_phone(t)).filter(|d| is_number(d, 1, 60))
+}
+pub fn filter(u: &User, q: &Row) -> Res<(String, Vec<Sql>)> {
     let (mut w, mut p) = (vec!["1=1".to_string()], p![]);
     if u.sales() {
         w.push("c.owner_id=?".into());
         p.extend(p![u.id]);
     }
     let t = text(q, "q", 60)?;
-    let digits = Some(normalize_phone(&t)).filter(|d| is_number(d, 1, 60));
-    let masked = customers::phones_hidden(s, u)?;
     if !t.is_empty() {
         let l = like(&t);
         let mut parts = vec!["o.no LIKE ? ESCAPE '\\'", "c.name LIKE ? ESCAPE '\\'",
             "EXISTS (SELECT 1 FROM order_items i JOIN products g ON g.id=i.product_id WHERE i.order_id=o.id AND (g.code LIKE ? ESCAPE '\\' OR g.name LIKE ? ESCAPE '\\'))"];
         p.extend(p![&l, &l, &l, &l]);
-        if let Some(d) = &digits {
+        if let Some(d) = digits(&t) {
             parts.push("c.phone LIKE ?");
             p.extend(p![format!("%{d}%")]);
         }
@@ -393,7 +396,14 @@ pub fn list(s: &Store, u: &User, q: &Row) -> Res {
         w.push("o.status=?".into());
         p.extend(p![one_of(q.at("status"), &ORDER_STATES, "status")?]);
     }
+    // The month or year the order was made in, by the clock on the wall.
+    let month = period(q, "month")?;
+    if !month.is_empty() {
+        w.push(format!("substr(strftime('%Y-%m',o.created_at,'localtime'),1,{})=?", month.len()));
+        p.extend(p![month]);
+    }
     match q.s("show") {
+        "live" => w.push("o.status<>'cancelled'".into()),
         "unpaid" => w.push("o.paid<>o.due".into()),
         "held" => w.push("o.held>0".into()),
         "late" => {
@@ -402,7 +412,14 @@ pub fn list(s: &Store, u: &User, q: &Row) -> Res {
         }
         _ => {}
     }
-    let (w, size, page) = (w.join(" AND "), 30, page(q));
+    Ok((w.join(" AND "), p))
+}
+
+pub fn list(s: &Store, u: &User, q: &Row) -> Res {
+    let (w, mut p) = filter(u, q)?;
+    let t = text(q, "q", 60)?;
+    let (digits, masked) = (digits(&t), customers::phones_hidden(s, u)?);
+    let (size, page) = (30, page(q));
     let order = match q.s("sort") {
         "pickup" => "o.pickup_date IS NULL,o.pickup_date",
         "return" => "o.return_date IS NULL,o.return_date",

@@ -1,0 +1,9 @@
+{
+  "identifier": "print",
+  "description": "Printing from the page. Only a Mac has to ask the shell for it.",
+  "windows": ["main"],
+  "local": false,
+  "remote": { "urls": ["http://localhost:*"] },
+  "platforms": ["macOS"],
+  "permissions": ["core:webview:allow-print"]
+}

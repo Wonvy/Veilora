@@ -10,7 +10,7 @@ const { busy, run } = useAction()
 const f = reactive({ name: props.first && app.branding.name === 'Veilora' ? '' : app.branding.name, color: app.branding.color })
 const save = async () => { if (await run(async () => { await api('PUT', '/api/branding', { ...f, name: f.name.trim() || app.branding.name }); await boot() }, t('saved'))) emit('done') }
 if (props.first) watch(() => f.color, (c) => applyBrand(c))
-const PRESETS = ['#695a3b', '#333333', '#2f4f7f', '#1f6673', '#2f6b4f', '#8a6a1f', '#b0563f', '#b04a62']
+const PRESETS = ['#c2c0bc', '#695a3b', '#333333', '#2f4f7f', '#1f6673', '#2f6b4f', '#8a6a1f', '#b0563f', '#b04a62']
 function upload(e: Event) {
   const input = e.target as HTMLInputElement, file = input.files?.[0]
   input.value = ''

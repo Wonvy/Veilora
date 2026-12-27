@@ -203,6 +203,17 @@ pub fn date_of(b: &Row, name: &str) -> Res<Option<String>> {
     }
     parse_date(&s).map(Some).ok_or_else(|| field("invalid_field", name))
 }
+/// A year (2026) or a month (2026-05) to narrow a list to; "" when not asked for.
+pub fn period(b: &Row, name: &str) -> Res<String> {
+    let s = text(b, name, 7)?;
+    let known = match s.len() {
+        0 => true,
+        4 => day(&format!("{s}-01-01")).is_some(),
+        7 => day(&format!("{s}-01")).is_some(),
+        _ => false,
+    };
+    if known { Ok(s) } else { Err(fail("invalid_input")) }
+}
 /// A whole number that arrived as a number, not as text.
 pub fn int(v: &Value) -> Option<i64> {
     v.as_i64().or_else(|| v.as_f64().filter(|f| f.fract() == 0.0).map(|f| f as i64)).filter(|n| n.abs() <= (1 << 53) - 1)

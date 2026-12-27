@@ -10,7 +10,7 @@ use crate::http::{Content, Reply, Request};
 use crate::remote::Remote;
 use crate::updates::Updates;
 use crate::util::*;
-use crate::{VERSION, backup, customers, excel, goods, orders, p};
+use crate::{VERSION, backup, customers, excel, goods, merge, orders, p, partners, reports};
 
 pub const COOKIE: &str = "veilora_session";
 const COLORS: [&str; 8] = ["red", "orange", "amber", "green", "teal", "blue", "pink", "gray"];
@@ -121,6 +121,15 @@ pub static ROUTES: &[Route] = &[
         db.run("UPDATE sources SET name=?,code=?,active=? WHERE id=?", p![name, code, b.truthy("active"), s.i("id")])?;
         Ok(ok(()))
     }),
+    route("DELETE", "/api/sources/:id", MANAGER, |a, r| {
+        let (id, db) = (r.id()?, a.db());
+        // Deleted clients count too, because they can be restored.
+        let n = db.number("SELECT COUNT(*) FROM customers WHERE source_id=?", p![id])?;
+        if n > 0 {
+            return Err(fail("source_in_use").status(409).with(json!({ "n": n })));
+        }
+        if db.run("DELETE FROM sources WHERE id=? AND is_referral=0 AND is_partner=0", p![id])? == 0 { Err(not_found()) } else { Ok(ok(())) }
+    }),
     route("POST", "/api/labels", MANAGER, |a, r| {
         let b = obj(&r.body)?;
         let id = a.db().insert("INSERT INTO labels (kind,name,color) VALUES (?,?,?)", p![one_of(b.at("kind"), &["category", "tag"], "kind")?, required(b, "name", 20)?, one_of(b.at("color"), &COLORS, "color")?])?;
@@ -135,6 +144,22 @@ pub static ROUTES: &[Route] = &[
         a.db().run("DELETE FROM labels WHERE id=?", p![r.id()?])?;
         Ok(ok(()))
     }),
+    // ---- partner shops ----
+    route("POST", "/api/partners", MANAGER, |a, r| Ok(partners::save(&a.db(), r.me()?, None, &r.body)?.into())),
+    route("PATCH", "/api/partners/:id", MANAGER, |a, r| Ok(partners::save(&a.db(), r.me()?, Some(r.id()?), &r.body)?.into())),
+    route("DELETE", "/api/partners/:id", MANAGER, |a, r| partners::remove(&a.db(), r.id()?).map(ok)),
+    route("POST", "/api/partners/:id/staff", MANAGER, |a, r| Ok(partners::add_staff(&a.db(), r.id()?, &r.body)?.into())),
+    route("PATCH", "/api/partner-staff/:id", MANAGER, |a, r| partners::save_staff(&a.db(), r.id()?, &r.body).map(ok)),
+    route("DELETE", "/api/partner-staff/:id", MANAGER, |a, r| partners::remove_staff(&a.db(), r.id()?).map(ok)),
+    route("GET", "/api/partners/report", MANAGER, |a, r| Ok(partners::report(&a.db(), r.me()?, &r.query)?.into())),
+    route("GET", "/api/commissions", MANAGER, |a, r| Ok(json!(partners::commissions(&a.db(), &r.query)?).into())),
+    route("GET", "/api/commissions/export", MANAGER, |a, r| {
+        let s = a.db();
+        s.audit(Some(r.me()?.id), "commission.export", r.query.s("month"))?;
+        Ok(file(&format!("veilora-commissions-{}.xlsx", today()), XLSX, excel::commission_file(&s, &r.query)?))
+    }),
+    route("POST", "/api/commissions/pay", MANAGER, |a, r| partners::pay(&a.db(), r.me()?, &r.body).map(ok)),
+    route("PATCH", "/api/commissions/:id", MANAGER, |a, r| partners::edit(&a.db(), r.me()?, r.id()?, &r.body).map(ok)),
     // ---- customers ----
     route("GET", "/api/home", SALES, |a, r| {
         let (s, u) = (a.db(), r.me()?);
@@ -153,10 +178,17 @@ pub static ROUTES: &[Route] = &[
         events.extend(customers::calendar(&s, u, &from, &to)?);
         Ok(json!({ "today": today(), "events": events }).into())
     }),
+    route("GET", "/api/board", SALES, |a, r| Ok(reports::board(&a.db(), r.me()?, &r.query)?.into())),
     route("GET", "/api/graph", SALES, |a, r| Ok(customers::graph(&a.db(), r.me()?, id_of(&r.query, "focus")?)?.into())),
     route("GET", "/api/customers", SALES, |a, r| Ok(customers::list(&a.db(), r.me()?, &r.query)?.into())),
+    route("GET", "/api/customers/ids", SALES, |a, r| Ok(customers::ids(&a.db(), r.me()?, &r.query)?.into())),
+    route("POST", "/api/customers/print", SALES, |a, r| Ok(customers::printout(&a.db(), r.me()?, &r.body)?.into())),
     route("GET", "/api/customers/lookup", SALES, |a, r| Ok(customers::lookup(&a.db(), r.me()?, &r.query)?.into())),
     route("POST", "/api/customers", SALES, |a, r| Ok(customers::create(&a.db(), r.me()?, &r.body)?.into())),
+    route("POST", "/api/customers/similar", SALES, |a, r| Ok(customers::similar(&a.db(), r.me()?, &r.body)?.into())),
+    route("POST", "/api/customers/:id/merge", MANAGER, |a, r| Ok(merge::merge(&a.db(), r.me()?, r.id()?, &r.body)?.into())),
+    route("GET", "/api/duplicates", MANAGER, |a, _| Ok(merge::pairs(&a.db())?.into())),
+    route("POST", "/api/duplicates/dismiss", MANAGER, |a, r| merge::dismiss(&a.db(), &r.body).map(ok)),
     route("GET", "/api/customers/:id", SALES, |a, r| {
         let s = a.db();
         Ok(json!(merged(&customers::detail(&s, r.me()?, r.id()?)?, &orders::for_customer(&s, r.id()?)?)).into())
@@ -165,7 +197,6 @@ pub static ROUTES: &[Route] = &[
     route("DELETE", "/api/customers/:id", MANAGER, |a, r| customers::remove(&a.db(), r.me()?, r.id()?, true).map(ok)),
     route("POST", "/api/customers/:id/restore", MANAGER, |a, r| customers::remove(&a.db(), r.me()?, r.id()?, false).map(ok)),
     route("POST", "/api/customers/:id/reveal", SALES, |a, r| Ok(customers::reveal(&a.db(), r.me()?, r.id()?)?.into())),
-    route("POST", "/api/customers/:id/follow-ups", SALES, |a, r| customers::follow(&a.db(), r.me()?, r.id()?, &r.body).map(ok)),
     route("POST", "/api/customers/:id/relations", SALES, |a, r| customers::relate(&a.db(), r.me()?, r.id()?, &r.body).map(ok)),
     route("DELETE", "/api/relations/:id", SALES, |a, r| customers::unrelate(&a.db(), r.me()?, r.id()?).map(ok)),
     // ---- products ----
@@ -240,7 +271,7 @@ pub static ROUTES: &[Route] = &[
     route("GET", "/manifest.webmanifest", OPEN, |a, _| {
         let b = branding(&a.db())?;
         let src = if b.s("logo").is_empty() { "/icon.svg".to_string() } else { format!("/api/branding/logo?v={}", b.s("logo").replace(':', "%3A")) };
-        let m = json!({ "name": b.s("name"), "short_name": b.s("name"), "start_url": "/", "display": "standalone", "theme_color": b.s("color"), "background_color": "#ffffff", "icons": [{ "src": src, "sizes": "any" }] });
+        let m = json!({ "name": b.s("name"), "short_name": b.s("name"), "start_url": "/", "display": "standalone", "theme_color": b.s("color"), "background_color": "#f8f8f8", "icons": [{ "src": src, "sizes": "any" }] });
         Ok(Reply::new("application/manifest+json", m.to_string().into_bytes()))
     }),
     // ---- languages ----
@@ -295,6 +326,11 @@ pub static ROUTES: &[Route] = &[
         check_updates(a)?;
         Ok(a.updates.info(&a.db())?.into())
     }),
+    route("POST", "/api/update/skip", OWNER, |a, r| {
+        let s = a.db();
+        s.set_setting("update_skipped", &required(obj(&r.body)?, "version", 20)?.into())?;
+        Ok(a.updates.info(&s)?.into())
+    }),
     route("POST", "/api/update/install", OWNER, |a, r| {
         a.updates.install()?;
         let s = a.db();
@@ -346,7 +382,7 @@ fn has_users(s: &Store) -> Res<bool> {
     s.exists("SELECT 1 FROM users LIMIT 1", p![])
 }
 fn branding(s: &Store) -> Res<Row> {
-    let mut b = s.settings("branding", json!({ "name": "Veilora", "color": "#695a3b" }))?;
+    let mut b = s.settings("branding", json!({ "name": "Veilora", "color": "#c2c0bc" }))?;
     let logo = s.get("SELECT updated_at FROM assets WHERE key='logo'", p![])?.map_or(Value::Null, |a| a.at("updated_at").clone());
     b.insert("logo".into(), logo);
     Ok(b)
@@ -366,8 +402,9 @@ fn boot(a: &App, r: &Request) -> Res<Reply> {
         b["toured"] = s.toured()?.contains(&u.id).into();
         b["sources"] = json!(s.all("SELECT * FROM sources ORDER BY sort,id", p![])?);
         b["labels"] = json!(s.all("SELECT * FROM labels ORDER BY kind,id", p![])?);
+        b["partners"] = partners::all(&s, u)?;
         b["users"] = if u.sales() { json!([]) } else { json!(s.all("SELECT id,name FROM users WHERE active=1 ORDER BY name", p![])?) };
-        if let Some(v) = a.updates.found().filter(|_| u.role == Role::Owner) {
+        if let Some(v) = a.updates.news(&s)?.filter(|_| u.role == Role::Owner) {
             b["update"] = v.into();
         }
     }

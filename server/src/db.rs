@@ -9,7 +9,8 @@ use crate::util::*;
 pub use rusqlite::types::Value as Sql;
 
 /// Append new steps at the end; never change one that has been released.
-const MIGRATIONS: [&str; 2] = [include_str!("../data/schema-1.sql"), include_str!("../data/schema-2.sql")];
+const MIGRATIONS: [&str; 5] = [include_str!("../data/schema-1.sql"), include_str!("../data/schema-2.sql"), include_str!("../data/schema-3.sql"), include_str!("../data/schema-4.sql"),
+    include_str!("../data/schema-5.sql")];
 pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
 /// Marks a file as ours, so that restore can refuse unrelated SQLite files.
 pub const APPLICATION_ID: i64 = 0x5645494c;
@@ -226,12 +227,14 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let old = Connection::open(dir.join("veilora.db")).unwrap();
         old.execute_batch(MIGRATIONS[0]).unwrap();
-        old.execute_batch(&format!("PRAGMA user_version=1; PRAGMA application_id={APPLICATION_ID}; INSERT INTO customers (name,name_key,created_at,updated_at) VALUES ('旧客户','','','')")).unwrap();
+        old.execute_batch(&format!("PRAGMA user_version=1; PRAGMA application_id={APPLICATION_ID}; INSERT INTO customers (name,name_key,created_at,updated_at) VALUES ('旧客户','','',''); INSERT INTO settings VALUES ('branding','{{\"name\":\"店\",\"color\":\"#695a3b\"}}')")).unwrap();
         drop(old);
         let s = Store::new(&dir).unwrap();
         assert_eq!(s.number("PRAGMA user_version", p![]).unwrap(), SCHEMA_VERSION);
         assert_eq!(s.get("SELECT name FROM customers", p![]).unwrap().unwrap().s("name"), "旧客户");
         assert!(s.all("SELECT * FROM orders", p![]).unwrap().is_empty());
+        assert!(s.exists("SELECT 1 FROM sources WHERE code='crossover' AND is_partner=1", p![]).unwrap());
+        assert_eq!(s.setting("branding").unwrap(), json!({ "name": "店", "color": "#c2c0bc" }));
         assert!(std::fs::read_dir(dir.join("backups")).unwrap().any(|f| f.unwrap().file_name().to_string_lossy().ends_with("before-update.db")));
         drop(s);
         std::fs::remove_dir_all(dir).unwrap();

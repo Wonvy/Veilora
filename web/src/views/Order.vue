@@ -2,6 +2,7 @@
 import { computed, reactive, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { api, ApiError, get, post } from '../api'
+import DateInput from '../components/DateInput.vue'
 import Modal from '../components/Modal.vue'
 import OrderForm from '../components/OrderForm.vue'
 import Thumb from '../components/Thumb.vue'
@@ -95,7 +96,7 @@ async function refundItem(i: any) { if (await ask(t('order.sale_return_ask', { n
           <label class="field"><span>{{ t('f.notes') }}</span><input v-model="i.note" class="input" maxlength="500" /></label></div><label v-if="i.kind === 'single'" class="check"><input v-model="i.maintenance" type="checkbox" />{{ t('order.to_maintenance') }}</label></template></fieldset>
         <div class="grid2"><label class="field"><span>{{ t('charge.late') }}<template v-if="lateDays"> ({{ t('order.late_days', { n: lateDays }) }})</template></span><input v-model="back.late" class="input" type="number" min="0" step="0.01" inputmode="decimal" /></label><label class="field"><span>{{ t('charge.damage') }}</span><input v-model="back.damage" class="input" type="number" min="0" step="0.01" inputmode="decimal" /></label></div></form>
         <template #footer><button form="back" class="btn main" :disabled="busy || !back.items.some((i) => i.take)">{{ t('order.return_save') }}</button></template></Modal>
-      <Modal v-if="modal === 'extend'" slim :title="t('order.extend')" @close="modal = ''"><form id="extend" class="stack" @submit.prevent="act('extend', { return_date: until })"><label class="field"><span>{{ t('f.return_date') }}</span><input v-model="until" class="input" type="date" :min="o.pickup_date" required /></label><p class="small muted">{{ t('order.extend_note') }}</p></form><template #footer><button form="extend" class="btn main" :disabled="busy">{{ t('save') }}</button></template></Modal>
+      <Modal v-if="modal === 'extend'" slim :title="t('order.extend')" @close="modal = ''"><form id="extend" class="stack" @submit.prevent="act('extend', { return_date: until })"><div class="field"><span>{{ t('f.return_date') }}</span><DateInput v-model="until" :label="t('f.return_date')" :min="o.pickup_date" required /></div><p class="small muted">{{ t('order.extend_note') }}</p></form><template #footer><button form="extend" class="btn main" :disabled="busy">{{ t('save') }}</button></template></Modal>
       <Modal v-if="modal === 'cancel'" slim :title="t('order.cancel')" @close="modal = ''"><form id="cancel" class="stack" @submit.prevent="act('cancel', { penalty: toCents(penalty) })"><p>{{ t('order.cancel_note') }}</p><label class="field"><span>{{ t('f.penalty') }}</span><input v-model="penalty" class="input" type="number" min="0" step="0.01" inputmode="decimal" /></label></form><template #footer><button form="cancel" class="btn danger" :disabled="busy">{{ t('order.cancel') }}</button></template></Modal>
     </template>
   </div>

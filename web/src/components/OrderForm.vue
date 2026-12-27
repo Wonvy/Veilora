@@ -6,6 +6,7 @@ import { date, errorText, t } from '../i18n'
 import { toast } from '../store'
 import Icon from './Icon.vue'
 import Mark from './Mark.vue'
+import DateInput from './DateInput.vue'
 import Modal from './Modal.vue'
 import Picker from './Picker.vue'
 import Thumb from './Thumb.vue'
@@ -70,9 +71,9 @@ async function save() {
   <Modal :title="t(o ? 'order.edit' : 'order.add')" @close="emit('close')">
     <form id="order" class="stack" @submit.prevent="save">
       <div class="field"><span>{{ t('f.customer') }} <b>*</b></span><p v-if="o"><b>{{ customer.name }}</b></p><Picker v-else v-model="customer" mine /></div>
-      <div class="dates"><label class="field"><span>{{ t('f.event_date') }}</span><input :value="f.event_date" class="input" type="date" @change="setEvent(($event.target as HTMLInputElement).value)" /></label>
-        <label class="field"><span>{{ t('f.pickup_date') }} <b v-if="renting">*</b></span><input v-model="f.pickup_date" class="input" type="date" :required="renting" /></label>
-        <label class="field"><span>{{ t('f.return_date') }} <b v-if="renting">*</b></span><input v-model="f.return_date" class="input" type="date" :min="f.pickup_date" :required="renting" /></label></div>
+      <div class="dates"><div class="field"><span>{{ t('f.event_date') }}</span><DateInput :model-value="f.event_date" :label="t('f.event_date')" @update:model-value="setEvent" /></div>
+        <div class="field"><span>{{ t('f.pickup_date') }} <b v-if="renting">*</b></span><DateInput v-model="f.pickup_date" :label="t('f.pickup_date')" :required="renting" /></div>
+        <div class="field"><span>{{ t('f.return_date') }} <b v-if="renting">*</b></span><DateInput v-model="f.return_date" :label="t('f.return_date')" :min="f.pickup_date" :required="renting" /></div></div>
       <div class="field"><span>{{ t('order.goods') }} <b>*</b></span>
         <ul class="lines"><li v-for="(l, i) in lines" :key="i"><Thumb :id="l.product.photo" /><div class="grow stack mini">
           <div class="row between"><b class="grow">{{ l.product.name }} <span class="muted small">{{ [l.product.code, l.product.size].filter(Boolean).join(' · ') }}</span></b><button type="button" class="btn bare" :aria-label="t('remove')" @click="lines.splice(i, 1)"><Icon name="close" /></button></div>

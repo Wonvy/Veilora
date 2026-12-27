@@ -42,7 +42,6 @@ onUnmounted(() => { off(); clearTimeout(timer); document.removeEventListener('po
 </template>
 <style scoped>
 .scan { position: relative; margin-left: auto; }
-.scan > .btn { background: var(--accent-soft); color: var(--accent); }
 .pop { position: absolute; right: 0; top: calc(100% + 8px); z-index: 7; width: max-content; max-width: min(620px, calc(100vw - 24px)); max-height: calc(100dvh - 90px); overflow-y: auto; padding: 20px 22px 10px; border-radius: var(--r-l); background: var(--surface); box-shadow: var(--lift); text-align: center; }
 /* Bridges the gap below the button for the pointer. */
 .scan:has(.pop)::after { content: ''; position: absolute; inset: 100% 0 auto; height: 10px; }

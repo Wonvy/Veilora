@@ -230,5 +230,126 @@ test('photos and Excel', async () => {
   assert.equal((await call('GET', `/api/photos/${photo}`, undefined, '')).status, 401)
   const wb = new ExcelJS.Workbook()
   await wb.xlsx.load((await call('GET', '/api/export')).raw as any)
-  assert.deepEqual(wb.worksheets.map((w) => w.name), ['客户', '跟进记录', '客户关系', '商品', '订单', '收退款', '附加费用', '介绍奖励'])
+  assert.deepEqual(wb.worksheets.map((w) => w.name), ['客户', '客户关系', '商品', '订单', '收退款', '附加费用', '介绍奖励', '合作店佣金'])
+})
+
+test('partner commissions: a lead at once, a deal on ordering, paid per person, reclaimed on cancel', async () => {
+  const src = store.get('SELECT id FROM sources WHERE is_partner=1')!.id
+  const shop = (await ok('POST', '/api/partners', { name: '慕野', lead_fee: 1000 })).id
+  const staff = async (name: string) => (await ok('POST', `/api/partners/${shop}/staff`, { name })).id
+  const wang = await staff('小王'), li = await staff('小李'), extra = await staff('多余')
+  await fails('forbidden', 'POST', '/api/partners', { name: 'x', lead_fee: 0 }, ann)
+  await fails('forbidden', 'GET', '/api/commissions', undefined, ann)
+  const seen = (await ok('GET', '/api/boot', undefined, ann)).partners[0]
+  assert.ok(seen.staff.length === 3 && !('lead_fee' in seen))
+  const due = async (q = '') => (await ok('GET', `/api/commissions?show=due${q}`)).map((r: any) => [r.staff_name, r.kind, r.amount])
+
+  const c = (await ok('POST', '/api/customers', { name: '慕野客', source_id: src, partner_staff_id: wang }, ann)).id
+  assert.deepEqual(await due(), [['小王', 'lead', 1000]])
+  // Corrected before paying: the money follows. New rates leave recorded amounts alone.
+  await ok('PATCH', `/api/partners/${shop}`, { lead_fee: 2000 })
+  await ok('PATCH', `/api/customers/${c}`, { version: 1, partner_staff_id: li })
+  assert.deepEqual(await due(), [['小李', 'lead', 1000]])
+  assert.deepEqual(await due('&month=2020-01'), [])
+
+  const v = await veil(9)
+  const sale = { customer_id: c, items: [{ product_id: v, mode: 'sale', qty: 1, price: 50000 }] }
+  const id = await book(sale)
+  await book(sale)
+  assert.deepEqual((await due()).sort(), [['小李', 'deal', null], ['小李', 'lead', 1000]])
+  const rows = await ok('GET', '/api/commissions?show=due')
+  const deal = rows.find((r: any) => r.kind === 'deal'), ids = rows.map((r: any) => r.id)
+  assert.match(deal.goods, /^头纱/)
+  // No amount yet, so it cannot be paid, and leaving it out or not makes no difference to that.
+  await fails('commission_changed', 'POST', '/api/commissions/pay', { ids, total: 1000 })
+  await ok('PATCH', `/api/commissions/${deal.id}`, { skipped: true })
+  await ok('PATCH', `/api/commissions/${deal.id}`, { skipped: false })
+  await fails('invalid_field', 'PATCH', `/api/commissions/${rows.find((r: any) => r.kind === 'lead').id}`, { amount: null })
+  await ok('PATCH', `/api/commissions/${deal.id}`, { amount: 8000 })
+  await fails('commission_changed', 'POST', '/api/commissions/pay', { ids, total: 11000 })
+  assert.equal((await due()).length, 2)
+  await ok('PATCH', `/api/commissions/${deal.id}`, { skipped: true })
+  assert.equal((await due()).length, 1)
+  await ok('PATCH', `/api/commissions/${deal.id}`, { skipped: false })
+  await ok('POST', '/api/commissions/pay', { ids, total: 9000 })
+  assert.deepEqual(await due(), [])
+  await fails('commission_changed', 'POST', '/api/commissions/pay', { ids, total: 9000 })
+  await fails('commission_paid', 'PATCH', `/api/commissions/${deal.id}`, { amount: 1 })
+  const version = (await ok('GET', `/api/customers/${c}`)).version
+  await fails('commission_paid', 'PATCH', `/api/customers/${c}`, { version, partner_staff_id: wang })
+  await ok('PATCH', `/api/customers/${c}`, { version, notes: '其他资料照常修改' })
+
+  const reclaim = async () => (await ok('GET', '/api/commissions?show=reclaim')).length
+  await ok('POST', `/api/orders/${id}/cancel`, {})
+  assert.equal(await reclaim(), 0) // the second order still stands
+  await ok('POST', `/api/orders/${id + 1}/cancel`, {})
+  assert.equal(await reclaim(), 1)
+
+  await fails('partner_in_use', 'DELETE', `/api/partner-staff/${li}`)
+  await ok('DELETE', `/api/partner-staff/${extra}`)
+  await ok('PATCH', `/api/partner-staff/${wang}`, { active: false })
+  await fails('invalid_field', 'POST', '/api/customers', { name: '停用', source_id: src, partner_staff_id: wang })
+  // Another source clears the person, and so earns nothing.
+  await ok('POST', '/api/customers', { name: '别的来源', partner_staff_id: li })
+  assert.deepEqual(await due(), [])
+  const wb = new ExcelJS.Workbook()
+  await wb.xlsx.load((await call('GET', '/api/commissions/export?show=all')).raw as any)
+  assert.equal(wb.worksheets[0].getCell('A2').value, '慕野')
+  assert.equal(wb.worksheets[0].rowCount, 3)
+})
+
+test('every figure on the dashboard is the length of the list it opens', async () => {
+  const sources = (await ok('GET', '/api/boot')).sources
+  const mine = async (x = {}) => (await ok('POST', '/api/customers', { name: `看板${++seq}`, ...x }, ann)).id as number
+  const at = (table: string, id: number, ...d: [number, number, number, number, number]) => store.run(`UPDATE ${table} SET created_at=? WHERE id=?`, new Date(...d).toISOString(), id)
+  const [a, b, c] = [await mine({ stage: 'won', source_id: sources[0].id, wedding_date: today() }), await mine(), await mine({ source_id: sources[0].id })]
+  at('customers', a, 2020, 0, 1, 0, 5); at('customers', b, 2020, 11, 31, 23, 55); at('customers', c, 2019, 11, 31, 23, 55)
+  const [x, y] = [await book({ ...rent(await gown(), 400, 401), customer_id: a }), await book({ ...rent(await gown(), 400, 401), customer_id: a })]
+  at('orders', x, 2020, 0, 1, 0, 5); at('orders', y, 2020, 0, 2, 0, 5)
+  await ok('POST', `/api/orders/${y}/cancel`, {})
+
+  const r = await ok('GET', '/api/board?year=2020')
+  const total = async (url: string, cookie = owner) => (await ok('GET', url, undefined, cookie)).total
+  assert.deepEqual(r.months, [{ month: '2019-12', n: 1 }, { month: '2020-01', n: 1 }, { month: '2020-12', n: 1 }])
+  assert.equal(r.before.clients, 1)
+  assert.deepEqual(r.orders.map((o: any) => [o.month, o.n]), [['2020-01', 1]])
+  assert.equal(r.orders[0].due, 200000)
+  assert.equal(r.total, await total('/api/customers'))
+  for (const v of r.years) assert.equal(v.n, await total(`/api/customers?month=${v.year}`))
+  for (const v of r.months) assert.equal(v.n, await total(`/api/customers?month=${v.month}`))
+  for (const v of r.stages) assert.equal(v.n, await total(`/api/customers?month=2020&stage=${v.stage}`))
+  for (const v of r.sources) assert.equal(v.n, await total(`/api/customers?month=2020&source=${v.id ?? 'none'}`))
+  for (const v of r.staff) assert.equal(v.n, await total(`/api/customers?month=2020&creator=${v.id}`))
+  for (const v of r.weddings) assert.equal(v.n, await total(`/api/customers?wedding=${v.month}`))
+  for (const v of r.orders) assert.equal(v.n, await total(`/api/orders?month=${v.month}&show=live`))
+  assert.ok(r.weddings.length && r.sources.some((v: any) => v.id === null))
+  assert.equal(await total('/api/orders?month=2020'), 2)
+
+  // Sales staff only see figures about their own clients.
+  await ok('POST', '/api/customers', { name: '老板的客户' })
+  const own = await ok('GET', '/api/board', undefined, ann)
+  assert.equal(own.total, await total('/api/customers', ann))
+  assert.ok(own.total < await total('/api/customers'))
+  assert.deepEqual(own.staff, [])
+  for (const url of ['/api/board?year=abcd', '/api/customers?month=2020-1', '/api/customers?wedding=2020-13', '/api/orders?month=20']) await fails('invalid_input', 'GET', url)
+})
+
+test('chosen clients are printed in order, with their orders, and only by who may see them', async () => {
+  const mine = async (name: string) => (await ok('POST', '/api/customers', { name, phone: `1390000${String(1000 + ++seq)}`, notes: '备注' }, ann)).id as number
+  const [a, b, gone] = [await mine('打印甲'), await mine('打印乙'), await mine('打印丙')]
+  const hidden = (await ok('POST', '/api/customers', { name: '打印丁' })).id
+  const order = await book({ ...rent(await gown(), 500, 501), customer_id: a })
+  await ok('DELETE', `/api/customers/${gone}`)
+  assert.deepEqual(await ok('GET', `/api/customers/ids?q=${encodeURIComponent('打印')}&sort=added&dir=asc`), [a, b, hidden])
+  assert.deepEqual(await ok('GET', `/api/customers/ids?q=${encodeURIComponent('打印')}&sort=added&dir=asc`, undefined, ann), [a, b])
+  const r = await ok('POST', '/api/customers/print', { ids: [hidden, b, gone, a] })
+  assert.deepEqual(r.map((c: any) => c.id), [hidden, b, a])
+  assert.deepEqual(r[2].orders.map((o: any) => o.id), [order])
+  assert.deepEqual((await ok('POST', '/api/customers/print', { ids: [hidden, b, a] }, ann)).map((c: any) => c.id), [b, a])
+  // A hidden number stays hidden on paper.
+  await ok('PUT', '/api/settings', { mask_phone: true })
+  const [masked] = await ok('POST', '/api/customers/print', { ids: [a] }, ann)
+  assert.ok(masked.phone_masked && masked.phone.includes('*'))
+  await ok('PUT', '/api/settings', { mask_phone: false })
+  for (const ids of [[], 'x', ['x'], Array(501).fill(a)]) assert.equal((await call('POST', '/api/customers/print', { ids })).status, 400)
 })

@@ -2,14 +2,16 @@
 import { reactive } from 'vue'
 import { post } from '../../api'
 import { languages, loadLocale, locale, t } from '../../i18n'
-import { boot, setTheme, setTouch, theme, toast, touch, useAction, type Theme, type Touch } from '../../store'
+import { boot, picked, setTheme, setTouch, theme, toast, touch, useAction, type Theme, type Touch } from '../../store'
+import { update } from '../../update'
 const { busy, run } = useAction()
 const f = reactive({ current: '', password: '', again: '' })
 async function save() {
   if (f.password !== f.again) return toast(t('login.mismatch'), true)
   if (await run(() => post('/api/me/password', f), t('saved'))) f.current = f.password = f.again = ''
 }
-const logout = () => run(async () => { await post('/api/logout'); await boot() })
+// The next person to sign in here starts without what this one had chosen or was told.
+const logout = () => run(async () => { await post('/api/logout'); picked.clear(); update.data = null; await boot() })
 </script>
 <template>
   <section class="panel pad grid2">

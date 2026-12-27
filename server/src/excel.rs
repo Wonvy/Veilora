@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use crate::auth::User;
 use crate::customers::{self, CustomerData, STAGES};
 use crate::db::Store;
-use crate::p;
+use crate::{p, partners};
 use crate::util::*;
 
 /// Field, column title in our own files, and the headers recognised in other people's files.
@@ -22,14 +22,14 @@ const FIELDS: [(&str, &str, &str); 13] = [
     ("wedding_date", "婚期", "婚期|婚礼|结婚|wedding"),
     ("source", "客户来源", "来源|渠道|source|channel"),
     ("referrer", "介绍人", "介绍人|推荐人|referr"),
-    ("category", "客户分类", "分类|类别|category"),
+    ("partner_shop", "合作店", "合作.*店|门店|partner shop"),
+    ("partner_staff_name", "带客门市", "带客|合作.*门市|brought by"),
     ("tags", "标签", "标签|tag"),
     ("owner", "负责人", "负责|销售|顾问|跟单|owner|sales"),
     ("stage", "客户状态", "状态|阶段|stage|status"),
-    ("next_follow_at", "下次跟进", "下次|跟进|follow"),
     ("notes", "备注", "备注|说明|note|remark"),
 ];
-const GUESS_ORDER: [&str; 13] = ["partner_name", "referrer", "owner", "name", "phone", "wechat", "wedding_date", "source", "category", "tags", "stage", "next_follow_at", "notes"];
+const GUESS_ORDER: [&str; 13] = ["partner_staff_name", "partner_shop", "partner_name", "referrer", "owner", "name", "phone", "wechat", "wedding_date", "source", "tags", "stage", "notes"];
 const STAGE_NAMES: [&[&str]; 6] = [
     &["新客资", "新客户", "new"], &["跟进中", "following", "contacted"], &["已预约", "预约", "appointed", "appointment booked"],
     &["已到店", "已试纱", "到店", "visited"], &["已成交", "成交", "已定", "won"], &["已流失", "流失", "无效", "lost"],
@@ -231,10 +231,10 @@ fn import_row(s: &Store, u: &User, strategy: &str, cell: &dyn Fn(&str) -> String
         }
         d
     };
-    let (wedding_date, next_follow_at) = (date("wedding_date"), date("next_follow_at"));
+    let wedding_date = date("wedding_date");
     let mut d = CustomerData {
         name: get("name", 60)?, phone: normalize_phone(&cell("phone")), wechat: get("wechat", 60)?, partner_name: get("partner_name", 60)?,
-        wedding_date, next_follow_at, stage: "new".into(), notes: get("notes", 4000)?, ..Default::default()
+        wedding_date, stage: "new".into(), notes: get("notes", 4000)?, ..Default::default()
     };
     check_phone(&d.phone)?;
     let stage = cell("stage").to_lowercase();
@@ -253,8 +253,20 @@ fn import_row(s: &Store, u: &User, strategy: &str, cell: &dyn Fn(&str) -> String
     if !cell("source").is_empty() {
         d.source_id = Some(names.id("source", &cell("source"))?);
     }
-    if !cell("category").is_empty() {
-        d.category_id = Some(names.id("category", &cell("category"))?);
+    let (shop, person) = (cell("partner_shop"), cell("partner_staff_name"));
+    if !shop.is_empty() || !person.is_empty() {
+        // A client introduced by another client was not sent by a shop.
+        let hit = if cell("referrer").is_empty() { partners::find(s, &shop, &person)? } else { None };
+        let known = hit.is_some_and(|(_, id)| person.is_empty() || id.is_some());
+        if let Some((shop, person)) = hit {
+            (d.partner_id, d.partner_staff_id) = (Some(shop), person);
+            d.source_id = s.get("SELECT id FROM sources WHERE is_partner=1 ORDER BY id=? DESC,active DESC,sort LIMIT 1", p![d.source_id])?.and_then(|r| r.id("id"));
+        }
+        if !known {
+            let both = [shop.as_str(), person.as_str()].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" ");
+            line.warnings.push(format!("unknown_partner:{both}"));
+            d.notes = trim(&format!("{}\n合作店：{both}", d.notes)).to_string();
+        }
     }
     for t in cell("tags").split([',', '，', '、', ';', '；', '|']).map(trim).filter(|t| !t.is_empty()) {
         let id = names.id("tag", t)?;
@@ -279,11 +291,20 @@ fn import_row(s: &Store, u: &User, strategy: &str, cell: &dyn Fn(&str) -> String
         }
     }
     d.wedding_date = dup.opt("wedding_date").or(d.wedding_date);
-    d.next_follow_at = dup.opt("next_follow_at").or(d.next_follow_at);
     d.source_id = dup.id("source_id").or(d.source_id);
     d.owner_id = dup.id("owner_id").or(d.owner_id);
-    d.category_id = dup.id("category_id").or(d.category_id);
+    d.category_id = dup.id("category_id");
     d.referrer_id = dup.id("referrer_id");
+    // The shop goes with the source. A person is only added to the shop already known.
+    if !s.exists("SELECT 1 FROM sources WHERE id=? AND is_partner=1", p![d.source_id])? {
+        (d.partner_id, d.partner_staff_id) = (None, None);
+    }
+    if dup.id("partner_id").is_some() {
+        if dup.id("partner_staff_id").is_some() || d.partner_id != dup.id("partner_id") {
+            d.partner_staff_id = dup.id("partner_staff_id");
+        }
+        d.partner_id = dup.id("partner_id");
+    }
     if !added.is_empty() && !had.is_empty() && !had.contains(&added) {
         d.notes = format!("{had}\n{added}");
     }
@@ -291,7 +312,7 @@ fn import_row(s: &Store, u: &User, strategy: &str, cell: &dyn Fn(&str) -> String
     tags.extend(d.tag_ids.iter().filter(|t| !tags.contains(t)).copied().collect::<Vec<_>>());
     d.tag_ids = tags;
     customers::save(s, id, &d)?;
-    Ok(if d.referrer_id.is_some() { None } else { Some(id) })
+    Ok(if d.referrer_id.is_some() || d.partner_id.is_some() { None } else { Some(id) })
 }
 
 /// Title, key and width of a column.
@@ -322,8 +343,9 @@ pub fn template() -> Res<Vec<u8>> {
     let row = |v: &[(&str, &str)]| -> Row { v.iter().map(|(k, v)| (k.to_string(), Value::from(*v))).collect() };
     let mut wb = Workbook::new();
     sheet(&mut wb, "客户", &FIELDS.map(|(k, title, _)| (title, k, 16.0)), vec![
-        row(&[("name", "张小美"), ("phone", "13800000001"), ("wedding_date", "2027-05-01"), ("source", "小红书"), ("category", "重点客户"), ("tags", "户外婚礼、需要改衣"), ("stage", "跟进中")]),
+        row(&[("name", "张小美"), ("phone", "13800000001"), ("wedding_date", "2027-05-01"), ("source", "小红书"), ("tags", "户外婚礼、需要改衣"), ("stage", "跟进中")]),
         row(&[("name", "李雪"), ("phone", "13800000002"), ("source", "老客介绍"), ("referrer", "13800000001"), ("stage", "新客资")]),
+        row(&[("name", "王琳"), ("phone", "13800000003"), ("source", "异业推荐"), ("partner_shop", "某某摄影"), ("partner_staff_name", "小周"), ("stage", "新客资")]),
     ])?;
     wb.save_to_buffer().map_err(AppError::internal)
 }
@@ -339,7 +361,32 @@ const P_STATE: &str = "active=正常 maintenance=维护中 retired=已下架";
 const O_STATE: &str = "booked=已预订 out=已取走 settle=待结清 done=已完成 cancelled=已取消";
 const PAY: &str = "pay=收款 refund=退款 deposit_in=收押金 deposit_out=退押金 deposit_keep=押金抵扣";
 const METHOD: &str = "cash=现金 wechat=微信 alipay=支付宝 card=银行卡 other=其他";
+const COMMISSION: &str = "lead=有效客资 deal=成交";
 const CHARGE: &str = "late=逾期费 damage=赔偿 cleaning=清洗费 penalty=违约金 other=其他";
+
+fn commission_sheet(wb: &mut Workbook, rows: Vec<Row>) -> Res<()> {
+    sheet(wb, "合作店佣金", &[("合作店", "partner_name", 14.0), ("门市", "staff_name", 14.0), ("客户", "customer_name", 14.0), ("手机号", "customer_phone", 14.0), ("类型", "kind", 12.0), ("商品", "goods", 30.0), ("佣金（元）", "amount", 12.0), ("日期", "day", 12.0), ("状态", "status", 16.0)],
+        rows.into_iter().map(|mut r| {
+            let status = match (r.truthy("revoked_at"), r.truthy("paid_at"), r.truthy("skipped_at")) {
+                (true, true, _) => "已撤销，需追回",
+                (true, false, _) => "已撤销",
+                (false, true, _) => "已结算",
+                (false, false, true) => "不计佣金",
+                (false, false, false) if r.id("amount").is_none() => "待填金额",
+                (false, false, false) => "待结算",
+            };
+            for (k, v) in [("status", json!(status)), ("kind", json!(word(COMMISSION, r.s("kind")))), ("amount", json!(r.id("amount").map(|n| n as f64 / 100.0)))] {
+                r.insert(k.into(), v);
+            }
+            r
+        }).collect())
+}
+/// Only the commissions being looked at, to hand to the partner shop.
+pub fn commission_file(s: &Store, q: &Row) -> Res<Vec<u8>> {
+    let mut wb = Workbook::new();
+    commission_sheet(&mut wb, partners::commissions(s, q)?)?;
+    wb.save_to_buffer().map_err(AppError::internal)
+}
 
 pub fn workbook(s: &Store) -> Res<Vec<u8>> {
     let mut wb = Workbook::new();
@@ -360,7 +407,7 @@ pub fn workbook(s: &Store) -> Res<Vec<u8>> {
 
     let labels: HashMap<i64, String> = s.all("SELECT id,name FROM labels", p![])?.iter().map(|l| (l.i("id"), l.s("name").to_string())).collect();
     let mut columns: Vec<Column> = FIELDS.iter().map(|(k, title, _)| (*title, *k, if *k == "notes" { 40.0 } else { 16.0 })).collect();
-    columns.extend([("介绍客户数", "referral_count", 12.0), ("登记时间", "created_at", 20.0)]);
+    columns.extend([("介绍客户数", "referral_count", 12.0), ("添加时间", "created_at", 20.0)]);
     let rows = customers::export_rows(s)?.into_iter().map(|c| {
         let mut c = tidy(c, &[], &[]);
         for (to, from) in [("source", "source_name"), ("referrer", "referrer_name"), ("owner", "owner_name")] {
@@ -369,8 +416,8 @@ pub fn workbook(s: &Store) -> Res<Vec<u8>> {
         }
         let stage = STAGES.iter().position(|x| *x == c.s("stage")).map_or("", |i| STAGE_NAMES[i][0]);
         let tags: Vec<&str> = c.s("tag_ids").split(',').filter_map(|t| labels.get(&t.parse().ok()?).map(String::as_str)).collect();
-        let (tags, category) = (tags.join("、"), c.id("category_id").and_then(|i| labels.get(&i)).cloned());
-        for (k, v) in [("stage", stage.into()), ("tags", tags.into()), ("category", json!(category))] {
+        let tags = tags.join("、");
+        for (k, v) in [("stage", stage.into()), ("tags", tags.into())] {
             c.insert(k.into(), v);
         }
         c
@@ -379,8 +426,11 @@ pub fn workbook(s: &Store) -> Res<Vec<u8>> {
 
     let rows = s.all("SELECT c.name AS customer,c.phone,f.channel,f.content,f.next_at,u.name AS user,f.created_at FROM follow_ups f
       JOIN customers c ON c.id=f.customer_id LEFT JOIN users u ON u.id=f.user_id WHERE c.deleted_at IS NULL ORDER BY f.id", p![])?;
-    sheet(&mut wb, "跟进记录", &[("客户姓名", "customer", 16.0), ("手机号", "phone", 16.0), ("方式", "channel", 10.0), ("内容", "content", 60.0), ("下次跟进", "next_at", 14.0), ("跟进人", "user", 14.0), ("时间", "created_at", 20.0)],
-        rows.into_iter().map(|f| tidy(f, &[("channel", CHANNEL)], &[])).collect())?;
+    // Follow-ups are no longer written down; what older versions recorded stays available here.
+    if !rows.is_empty() {
+        sheet(&mut wb, "跟进记录", &[("客户姓名", "customer", 16.0), ("手机号", "phone", 16.0), ("方式", "channel", 10.0), ("内容", "content", 60.0), ("下次跟进", "next_at", 14.0), ("跟进人", "user", 14.0), ("时间", "created_at", 20.0)],
+            rows.into_iter().map(|f| tidy(f, &[("channel", CHANNEL)], &[])).collect())?;
+    }
 
     let rows = s.all("SELECT a.name AS a,b.name AS b,r.type,r.note FROM relations r JOIN customers a ON a.id=r.a_id JOIN customers b ON b.id=r.b_id
       WHERE a.deleted_at IS NULL AND b.deleted_at IS NULL ORDER BY r.id", p![])?;
@@ -427,5 +477,6 @@ pub fn workbook(s: &Store) -> Res<Vec<u8>> {
             r.insert("status".into(), status.into());
             r
         }).collect())?;
+    commission_sheet(&mut wb, partners::commissions(s, &Row::from_iter([("show".to_string(), json!("all"))]))?)?;
     wb.save_to_buffer().map_err(AppError::internal)
 }

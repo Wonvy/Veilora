@@ -54,10 +54,74 @@ test('search by initials, phone tail, wechat, partner; wildcards are literal', a
   assert.deepEqual(await search('%'), [])
 })
 
+test('the list shows when a customer was added and can be sorted by it', async () => {
+  const older = await add({ name: '先添加' }), newer = await add({ name: '后添加' })
+  store.run("UPDATE customers SET created_at='2020-01-02T03:04:05.000Z', updated_at='2999-01-01T00:00:00.000Z' WHERE id=?", older)
+  const ids = async (sort: string) => (await call('GET', `/api/customers?sort=${sort}`, undefined, { cookie: owner })).json.items
+  assert.equal((await ids('recent'))[0].id, older)
+  const added = await ids('added')
+  assert.equal(added[0].id, newer)
+  assert.equal(added.at(-1).id, older)
+  assert.equal(added.at(-1).created_at, '2020-01-02T03:04:05.000Z')
+  store.run('DELETE FROM customers WHERE id IN (?,?)', older, newer)
+})
+
+test('columns sort both ways and blanks stay last', async () => {
+  const b = await add({ name: '排序贝', wedding_date: today(20) }), a = await add({ name: '排序安', wedding_date: today(10) }), none = await add({ name: '排序无' })
+  const ids = async (q: string) => (await call('GET', `/api/customers?q=${encodeURIComponent('排序')}&${q}`, undefined, { cookie: owner })).json.items.map((c: any) => c.id)
+  assert.deepEqual(await ids('sort=wedding'), [a, b, none])
+  assert.deepEqual(await ids('sort=wedding&dir=desc'), [b, a, none])
+  assert.deepEqual(await ids('sort=name'), [a, b, none])
+  for (const s of ['source', 'owner', 'added', 'referrals', 'recent']) assert.equal((await ids(`sort=${s}&dir=asc`)).length, 3)
+})
+
+test('clients are counted by who entered them and in which local month', async () => {
+  const [a, b, c] = [await add({ name: '月初' }, ann), await add({ name: '月末' }, ann), await add({ name: '下月' }, ann)]
+  const at = (id: number, ...d: [number, number, number, number, number]) => store.run('UPDATE customers SET created_at=? WHERE id=?', new Date(...d).toISOString(), id)
+  at(a, 2025, 9, 1, 0, 5); at(b, 2025, 9, 31, 23, 55); at(c, 2025, 10, 1, 0, 5)
+  const me = store.get("SELECT id FROM users WHERE username='ann'")!.id, boss = store.get("SELECT id FROM users WHERE username='boss'")!.id
+  // Handing a client over does not change who brought them in.
+  assert.equal((await call('PATCH', `/api/customers/${a}`, { version: 1, owner_id: boss }, { cookie: owner })).status, 200)
+  const n = async (q: string) => (await call('GET', `/api/customers?${q}`, undefined, { cookie: owner })).json.total
+  assert.deepEqual([await n(`creator=${me}&month=2025-10`), await n(`creator=${me}&month=2025-11`), await n(`creator=${boss}&month=2025-10`), await n('month=2025-10')], [2, 1, 0, 2])
+  assert.equal((await call('GET', '/api/customers?month=2025-13', undefined, { cookie: owner })).status, 400)
+  store.run('DELETE FROM customers WHERE id IN (?,?,?)', a, b, c)
+})
+
+test('likely duplicates are pointed out while typing, and a shared name is no obstacle', async () => {
+  const first = await add({ name: '陈重名', phone: '13600000001', wechat: 'Chen_01', partner_name: '赵伴侣', wedding_date: today(30) }, ann)
+  const look = async (body: any, cookie = owner) => (await call('POST', '/api/customers/similar', body, { cookie })).json.map((x: any) => [x.id, x.why])
+  assert.deepEqual(await look({ name: '别人', phone: '+86 136-0000-0001' }), [[first, 'phone']])
+  assert.deepEqual(await look({ name: '别人', wechat: 'chen_01' }), [[first, 'wechat']])
+  assert.deepEqual(await look({ name: '陈重名' }), [[first, 'name']])
+  assert.deepEqual(await look({ name: '赵伴侣' }), [[first, 'couple']])
+  assert.deepEqual(await look({ name: '新人', partner_name: '陈重名' }), [[first, 'couple']])
+  assert.deepEqual(await look({ id: first, name: '陈重名' }), [])
+  assert.deepEqual(await look({ name: '', phone: '', wechat: '' }), [])
+  // Someone else's client: enough to recognize them, but no way in and no full number.
+  const other = (await call('POST', '/api/customers/similar', { name: '陈重名' }, { cookie: bob })).json[0]
+  assert.equal(other.id, null)
+  assert.equal(other.phone, '136****0001')
+  await add({ name: '陈重名', phone: '13600000002' })
+})
+
+test('sources can be added and deleted while unused', async () => {
+  const named = store.get("SELECT id FROM sources WHERE code='crossover'")!
+  assert.ok(named)
+  const id = (await call('POST', '/api/sources', { name: '婚博会' }, { cookie: owner })).json.id
+  const c = await add({ name: '来源客户', source_id: id })
+  const del = (x: number, cookie = owner) => call('DELETE', `/api/sources/${x}`, undefined, { cookie })
+  assert.equal((await del(id, ann)).status, 403)
+  assert.equal((await del(id)).json.code, 'source_in_use')
+  assert.equal((await call('PATCH', `/api/customers/${c}`, { version: 1, source_id: null }, { cookie: owner })).status, 200)
+  assert.equal((await del(id)).status, 200)
+  assert.equal((await del(store.get('SELECT id FROM sources WHERE is_referral=1')!.id)).status, 404)
+})
+
 test('sales only reach their own customers', async () => {
   const mine = await add({ name: '安安客户', phone: '13900000001' }, ann)
   assert.deepEqual(await search('安安', bob), [])
-  for (const [m, u, b] of [['GET', '', undefined], ['PATCH', '', { version: 1, name: 'x' }], ['POST', '/reveal', undefined], ['POST', '/follow-ups', { channel: 'phone', content: 'x' }]] as const)
+  for (const [m, u, b] of [['GET', '', undefined], ['PATCH', '', { version: 1, name: 'x' }], ['POST', '/reveal', undefined]] as const)
     assert.equal((await call(m, `/api/customers/${mine}${u}`, b, { cookie: bob })).status, 404)
   assert.equal((await call('DELETE', `/api/customers/${mine}`, undefined, { cookie: ann })).status, 403)
   for (const u of ['/api/export', '/api/backups', '/api/users', '/api/remote', '/api/audit']) assert.equal((await call('GET', u, undefined, { cookie: ann })).status, 403)
@@ -97,18 +161,17 @@ test('referrals, loops, relations and graph', async () => {
   assert.ok(!seen.some((n: any) => n.id === c))
 })
 
-test('labels, stale edits, follow-ups and calendar', async () => {
+test('labels, stale edits and calendar', async () => {
   const [cat, tag] = ['category', 'tag'].map((k) => store.get('SELECT id FROM labels WHERE kind=?', k)!.id)
   const id = await add({ name: '日历客', category_id: cat, tag_ids: [tag], wedding_date: today(3) })
   assert.equal((await call('GET', `/api/customers?category=${cat}&tags=${tag}`, undefined, { cookie: owner })).json.total, 1)
   assert.equal((await call('POST', '/api/customers', { name: 'x', category_id: tag }, { cookie: owner })).status, 400)
-  await call('POST', `/api/customers/${id}/follow-ups`, { channel: 'phone', content: '约试纱', next_at: today(), stage: 'appointed' }, { cookie: owner })
+  assert.equal((await call('PATCH', `/api/customers/${id}`, { version: 1, stage: 'appointed' }, { cookie: owner })).status, 200)
   assert.equal((await call('PATCH', `/api/customers/${id}`, { version: 1, name: 'x' }, { cookie: owner })).json.code, 'changed_by_other')
   assert.equal((await call('PATCH', `/api/customers/${id}`, { version: 2, notes: 'n' }, { cookie: owner })).status, 200)
   assert.deepEqual((await call('GET', `/api/customers/${id}`, undefined, { cookie: owner })).json.tag_ids, [tag])
   const ev = (await call('GET', `/api/calendar?from=${today()}&to=${today(5)}`, undefined, { cookie: owner })).json.events
-  assert.deepEqual(ev.filter((e: any) => e.id === id).map((e: any) => e.type).sort(), ['follow', 'wedding'])
-  assert.ok((await call('GET', '/api/home', undefined, { cookie: owner })).json.due.some((c: any) => c.id === id))
+  assert.deepEqual(ev.filter((e: any) => e.id === id).map((e: any) => e.type).sort(), ['wedding'])
 })
 
 test('Excel import: preview equals result, links later rows, reports problems', async () => {
@@ -138,7 +201,7 @@ test('Excel import: preview equals result, links later rows, reports problems', 
   assert.equal((await call('POST', '/api/import/read', Buffer.from([0xd0, 0xcf, 0x11]), { cookie: owner })).json.code, 'bad_file')
   const exp = new ExcelJS.Workbook()
   await exp.xlsx.load((await call('GET', '/api/export', undefined, { cookie: owner })).raw as any)
-  assert.deepEqual(exp.worksheets.map((w) => w.name), ['客户', '跟进记录', '客户关系', '商品', '订单', '收退款', '附加费用', '介绍奖励'])
+  assert.deepEqual(exp.worksheets.map((w) => w.name), ['客户', '客户关系', '商品', '订单', '收退款', '附加费用', '介绍奖励', '合作店佣金'])
 })
 
 test('branding and languages', async () => {

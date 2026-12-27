@@ -7,9 +7,13 @@ import Icon from './components/Icon.vue'
 import Modal from './components/Modal.vue'
 import { t } from './i18n'
 import { post } from './api'
-import { app, asking, boot, logoUrl, toasts } from './store'
+import { useSort } from './sort'
+import { app, asking, boot, isOwner, logoUrl, setTheme, theme, toasts } from './store'
 import Tour from './components/Tour.vue'
 import ScanButton from './components/ScanButton.vue'
+import StatusBar from './components/StatusBar.vue'
+import UpdateDialog from './components/UpdateDialog.vue'
+import { update } from './update'
 import Login from './views/Login.vue'
 import Welcome from './views/Welcome.vue'
 
@@ -18,7 +22,16 @@ const adding = ref(false)
 provide('add', () => (adding.value = true))
 const ordering = ref<{ customer?: any; product?: any } | null>(null)
 provide('order', (p = {}) => (ordering.value = p))
-const nav = computed(() => [['/', 'home'], ['/customers', 'people'], ['/orders', 'orders', 'order'], ['/products', 'products', 'dress'], ['/calendar', 'calendar'], ['/graph', 'graph'], ['/help', 'help'], ['/settings', 'settings']])
+const DAILY = [['/', 'home'], ['/customers', 'people'], ['/orders', 'orders', 'order'], ['/products', 'products', 'dress'], ['/calendar', 'calendar']]
+// The daily pages can be put in any order.
+const { order: sorted, held, shift, on: sorting, click: dropped } = useSort('nav', DAILY.map(([p]) => p))
+const groups = computed(() => [
+  { name: '', items: sorted.value.map((p) => DAILY.find((x) => x[0] === p)!) },
+  { name: 'nav.insights', items: [['/board', 'board'], ['/graph', 'graph']] },
+  { name: 'nav.system', items: [['/help', 'help'], ['/settings', 'settings']] },
+])
+const nav = computed(() => groups.value.flatMap((g) => g.items))
+const THEMES = [['light', 'sun'], ['dark', 'moon'], ['system', 'screen']] as const
 const active = (p: string) => (p === '/' ? route.path === '/' : route.path.startsWith(p))
 const LISTS = ['/customers', '/orders', '/products']
 const showSearch = computed(() => route.path === '/' || LISTS.includes(route.path))
@@ -28,8 +41,11 @@ const hint = computed(() => t(route.path === '/orders' ? 'search.orders' : route
 const guiding = computed(() => !!app.user && !app.fresh && !app.toured && route.path === '/' && !adding.value && !ordering.value)
 function toured() { app.toured = true; post('/api/me/toured').catch(() => {}) }
 
+// The shop's own logo or name. Veilora's stands in the status bar only.
+const named = computed(() => app.branding.name !== 'Veilora')
+
 // The menu's width, remembered on this device.
-const WIDTH = 216, wide = (n: number) => Math.round(Math.max(150, Math.min(380, n)))
+const WIDTH = 248, wide = (n: number) => Math.round(Math.max(190, Math.min(380, n)))
 const side = ref(wide(Number(localStorage.getItem('side')) || WIDTH))
 function resize(n: number, keep = true) { side.value = wide(n); if (keep) localStorage.setItem('side', String(side.value)) }
 const grab = (e: PointerEvent) => { if (e.button === 0) (e.currentTarget as Element).setPointerCapture(e.pointerId) }
@@ -53,24 +69,30 @@ function search() {
   <div v-if="!app.ready" class="boot"><p>{{ app.failed }}</p><button class="btn" @click="boot">{{ t('retry') }}</button></div>
   <Login v-else-if="!app.user" />
   <Welcome v-else-if="app.fresh" />
+  <RouterView v-else-if="['/print', '/slip'].includes(route.path)" />
   <div v-else class="shell" :style="{ '--menu': `${side}px` }">
-    <aside>
-      <RouterLink to="/" class="brand"><img :src="logoUrl()" alt="" /><span>{{ app.branding.name }}</span></RouterLink>
-      <nav><RouterLink v-for="[p, i, icon] in nav" :key="p" :to="p" :data-tour="i" :class="{ on: active(p) }"><Icon :name="icon ?? i" />{{ t(`nav.${i}`) }}</RouterLink></nav>
-      <p class="me small muted">{{ app.user.name }} · {{ t(`role.${app.user.role}`) }}</p>
-      <div class="edge" role="separator" aria-orientation="vertical" tabindex="0" :aria-label="t('resize')" :title="t('resize')" :aria-valuenow="side" aria-valuemin="150" aria-valuemax="380"
+    <aside><div class="rail">
+      <RouterLink v-if="app.branding.logo" to="/" class="brand" :title="app.branding.name"><img :src="logoUrl()" :alt="app.branding.name" /></RouterLink>
+      <RouterLink v-else-if="named" to="/" class="brand word">{{ app.branding.name }}</RouterLink>
+      <RouterLink v-else-if="isOwner()" to="/settings/brand" class="brand add"><Icon name="plus" />{{ t('brand.upload') }}</RouterLink>
+      <nav v-on="sorting" @click.capture="dropped"><template v-for="g in groups" :key="g.name"><p v-if="g.name" class="group">{{ t(g.name) }}</p><RouterLink v-for="[p, i, icon] in g.items" :key="p" :to="p" :data-tour="i" :data-sort="g.name ? undefined : p" :title="g.name ? undefined : t('nav.sort')" :aria-keyshortcuts="g.name ? undefined : 'Alt+ArrowUp Alt+ArrowDown'" :class="{ on: active(p), held: held === p }" :style="held === p ? { translate: `0 ${shift}px` } : undefined"><span class="ico"><Icon :name="icon ?? i" /></span><span class="name">{{ t(`nav.${i}`) }}</span></RouterLink></template></nav>
+      <div class="foot"><RouterLink to="/settings/me" class="me"><span class="face" aria-hidden="true">{{ [...app.user.name][0] }}</span><span class="who"><b>{{ app.user.name }}</b><span>{{ t(`role.${app.user.role}`) }}</span></span></RouterLink>
+        <div class="themes" role="group" :aria-label="t('set.theme')"><button v-for="[x, icon] in THEMES" :key="x" type="button" :class="{ on: theme === x }" :aria-pressed="theme === x" :aria-label="t(`theme.${x}`)" :title="t(`theme.${x}`)" @click="setTheme(x)"><Icon :name="icon" /></button></div></div></div>
+      <div class="edge" role="separator" aria-orientation="vertical" tabindex="0" :aria-label="t('resize')" :title="t('resize')" :aria-valuenow="side" aria-valuemin="190" aria-valuemax="380"
         @pointerdown="grab" @pointermove="drag" @lostpointercapture="resize(side)" @dblclick="resize(WIDTH)" @keydown.left.prevent="resize(side - 16)" @keydown.right.prevent="resize(side + 16)" />
     </aside>
     <div class="main">
       <header class="top" :class="{ plain: !showSearch }">
-        <RouterLink to="/" class="mini"><img :src="logoUrl()" :alt="app.branding.name" /></RouterLink>
+        <RouterLink to="/" class="mini"><img v-if="app.branding.logo" :src="logoUrl()" :alt="app.branding.name" /><template v-else-if="named">{{ app.branding.name }}</template></RouterLink>
         <label class="search" data-tour="search"><Icon name="search" /><input v-model="q" type="search" :placeholder="hint" :aria-label="hint" autocomplete="off" @input="search" /></label>
         <ScanButton data-tour="scan" />
         <button class="btn" data-tour="add" @click="adding = true"><Icon name="plus" /><span class="long">{{ t('customer.add') }}</span></button>
       </header>
       <main><RouterView :key="route.path" /></main>
     </div>
-    <nav class="tabs"><RouterLink v-for="[p, i, icon] in nav.filter(([p]) => p !== '/help' && p !== '/graph')" :key="p" :to="p" :data-tour="p === '/settings' ? 'help' : i" :class="{ on: active(p) }"><Icon :name="icon ?? i" /><span>{{ t(p === '/settings' ? 'nav.more' : `nav.${i}`) }}</span></RouterLink></nav>
+    <nav class="tabs"><RouterLink v-for="[p, i, icon] in nav.filter(([p]) => !['/help', '/graph', '/board'].includes(p))" :key="p" :to="p" :data-tour="p === '/settings' ? 'help' : i" :class="{ on: active(p) }"><Icon :name="icon ?? i" /><span>{{ t(p === '/settings' ? 'nav.more' : `nav.${i}`) }}</span></RouterLink></nav>
+    <StatusBar />
+    <UpdateDialog v-if="update.open && update.data?.found" />
     <Tour v-if="guiding" @done="toured" />
     <OrderForm v-if="ordering" :preset="ordering" @close="ordering = null" @saved="(id: number) => { ordering = null; router.push(`/orders/${id}`) }" />
     <CustomerForm v-if="adding" @close="adding = false" @saved="(id: number) => { adding = false; router.push(`/customers/${id}`) }" />
@@ -83,20 +105,43 @@ function search() {
 </template>
 <style scoped>
 .boot { min-height: 100dvh; display: grid; place-content: center; justify-items: center; gap: 14px; padding: 20px; }
-.shell { display: grid; grid-template-columns: var(--menu) minmax(0, 1fr); min-height: 100dvh; }
-aside { position: sticky; top: 0; height: 100dvh; padding: 18px 12px; display: flex; flex-direction: column; gap: 20px; background: var(--tint); }
-.brand { display: flex; align-items: center; gap: 10px; padding: 0 8px; color: var(--ink); font-size: 16px; font-weight: 650; line-height: 1.3; }
-.brand:hover { text-decoration: none; }
-.brand img, .mini img { width: 34px; height: 34px; object-fit: contain; border-radius: var(--r-s); flex: none; display: block; }
-.brand span { min-width: 0; overflow-wrap: anywhere; }
-aside nav { display: grid; gap: 2px; }
-aside nav a { display: flex; align-items: center; gap: 11px; padding: 9px 10px; border-radius: var(--r); color: var(--muted); }
-aside nav a:hover { color: var(--ink); text-decoration: none; }
-aside nav a.on { color: var(--accent); font-weight: 600; }
-.me { margin-top: auto; padding: 0 10px; }
+.shell { --status: 32px; --rest-of-menu: 690px; display: grid; grid-template: 1fr auto / var(--menu) minmax(0, 1fr); min-height: 100dvh; }
+[data-touch] .shell { --status: calc(46px + env(safe-area-inset-bottom)); --rest-of-menu: 770px; }
+aside { position: sticky; top: 0; height: calc(100dvh - var(--status)); padding: 12px 0 0 12px; }
+.rail { height: 100%; padding: 14px; display: flex; flex-direction: column; gap: 20px; overflow-y: auto; scrollbar-width: none; border: 1px solid var(--line); border-radius: var(--r-l); background: var(--surface); --hi: var(--surface); }
+/* As wide as the menu, yet never so tall that the menu itself has no room. */
+.brand { flex: none; display: block; color: var(--ink); }
+.brand:hover, .mini:hover { text-decoration: none; }
+.brand img { display: block; width: 100%; max-height: clamp(56px, 100dvh - var(--rest-of-menu), var(--menu) - 42px); object-fit: contain; border-radius: var(--r); }
+/* Logos are mostly dark on nothing, so at night they keep a piece of the light paper beneath them. */
+[data-theme='dark'] :is(.brand, .mini) img { padding: 6px; background: #f0efed; }
+.word { padding: 6px 10px; font: 700 24px/1.25 var(--display); letter-spacing: -.025em; overflow-wrap: anywhere; }
+.add { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 84px; border-radius: var(--r); background: var(--sunken); color: var(--muted); transition: background .18s, color .18s; }
+.add:hover { background: var(--hi); color: var(--accent); }
+.mini { max-width: 34vw; color: var(--ink); font: 600 16px/1.25 var(--display); }
+.mini:empty { display: none !important; }
+.mini img { display: block; height: 44px; max-width: 100%; object-fit: contain; border-radius: var(--r-s); }
+aside nav { display: grid; gap: 4px; }
+aside nav a { display: flex; align-items: center; gap: 11px; padding: 4px; border: 1px solid transparent; border-radius: var(--r); color: var(--muted); font-weight: 500; transition: background .18s, color .18s, box-shadow .18s; }
+.ico { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: var(--r-s); transition: background .18s, box-shadow .18s; }
+.name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.group { padding: 14px 10px 4px; color: var(--muted); font-size: 12px; }
+aside nav a:hover { color: var(--ink); background: var(--bg); text-decoration: none; }
+aside nav a:active { background: var(--sunken); }
+aside nav a.on { background: var(--bg); border-color: var(--line); color: var(--ink); }
+aside nav a.held { position: relative; z-index: 1; border-color: var(--line); background: var(--surface); color: var(--ink); box-shadow: var(--lift); cursor: grabbing; transition: none; }
+[data-sort] { -webkit-touch-callout: none; user-select: none; }
+aside nav a.on .ico { background: var(--surface); box-shadow: 0 0 0 1px var(--line); }
+.foot { margin-top: auto; display: grid; gap: 6px; padding: 6px; border-radius: 16px; background: var(--bg); }
+.me { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 6px; border-radius: var(--r); color: var(--ink); } .me:hover { background: var(--surface); text-decoration: none; }
+.face { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: var(--fill); color: var(--on-fill); font-weight: 600; }
+.who { display: grid; min-width: 0; line-height: 1.3; } .who > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .who span { color: var(--muted); font-size: 12px; }
+.themes { display: grid; grid-template-columns: repeat(3, 1fr); } .themes button { display: grid; place-items: center; height: 32px; border: 0; border-radius: var(--r-s); background: none; color: var(--muted); } .themes svg { width: 17px; height: 17px; }
+.themes button:hover { color: var(--ink); } .themes .on { background: var(--surface); box-shadow: 0 0 0 1px var(--line); color: var(--ink); }
+[data-touch] .themes button { height: 44px; }
 .top { position: sticky; top: 0; z-index: 5; display: flex; gap: 12px; align-items: center; padding: 14px max(32px, calc(var(--win, 0px) + 12px)) 14px 32px; background: var(--bg); justify-content: space-between; }
-.search { flex: 1; max-width: 460px; display: flex; align-items: center; gap: 8px; padding: 0 11px; border-radius: var(--r); background: var(--sunken); color: var(--muted); }
-.search:focus-within { box-shadow: 0 0 0 1px var(--accent); }
+.search { flex: 1; min-width: 0; max-width: 460px; display: flex; align-items: center; gap: 8px; padding: 0 11px; border-radius: var(--r); background: var(--surface); box-shadow: var(--rest); color: var(--muted); transition: background .18s, box-shadow .18s; }
+.search:focus-within { background: var(--hi); box-shadow: var(--rest), 0 0 0 1px var(--accent); }
 .search input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; min-height: 36px; color: var(--ink); }
 .edge { position: absolute; inset: 0 -5px 0 auto; width: 10px; z-index: 6; cursor: col-resize; touch-action: none; outline: 0; }
 .edge::after { content: ''; position: absolute; inset: 0 4px; background: var(--accent); opacity: 0; transition: opacity .15s; }
@@ -104,7 +149,7 @@ aside nav a.on { color: var(--accent); font-weight: 600; }
 [data-touch] .edge { width: 24px; right: -12px; } [data-touch] .edge::after { inset: 0 11px; }
 .mini, .tabs { display: none; }
 .toasts { position: fixed; inset: auto 0 84px 0; margin: 0 auto; border: 0; background: none; padding: 0 16px; width: fit-content; max-width: 100%; overflow: visible; }
-.toasts p { margin-top: 8px; padding: 10px 16px; border-radius: var(--r); background: var(--ink); color: var(--bg); box-shadow: var(--lift); }
+.toasts p { animation: rise .22s ease-out; margin-top: 8px; padding: 10px 16px; border-radius: var(--r); background: var(--ink); color: var(--bg); box-shadow: var(--lift); }
 .toasts p.err { background: #a3221b; color: #fff; }
 [data-touch] aside nav a { min-height: 48px; }
 [data-touch] .search input { min-height: 44px; font-size: 16px; }
@@ -113,26 +158,28 @@ aside nav a.on { color: var(--accent); font-weight: 600; }
 [data-touch] .top { padding-top: max(14px, env(safe-area-inset-top)); }
 /* An upright tablet keeps its width for the content: the menu becomes a narrow strip of icons with names. */
 @media (min-width: 761px) and (max-width: 1100px) {
-  [data-touch] .shell { grid-template-columns: 92px minmax(0, 1fr); }
+  [data-touch] .shell { --menu: 92px !important; grid-template-columns: 92px minmax(0, 1fr); }
   [data-touch] .edge { display: none; }
-  [data-touch] aside { padding: max(14px, env(safe-area-inset-top)) 6px 14px; gap: 14px; overflow-y: auto; }
-  [data-touch] .brand { justify-content: center; padding: 0; }
-  [data-touch] .brand span, [data-touch] .me { display: none; }
-  [data-touch] aside nav a { flex-direction: column; justify-content: center; gap: 3px; min-height: 60px; padding: 6px 2px; font-size: 13px; text-align: center; }
+  [data-touch] aside { padding: max(8px, env(safe-area-inset-top)) 0 0 8px; }
+  [data-touch] .rail { padding: 8px 4px; gap: 12px; } [data-touch] .group, [data-touch] .foot { display: none; } [data-touch] .ico { height: 26px; }
+  [data-touch] .brand img { max-height: 80px; }
+  [data-touch] .brand:not(:has(img)) { padding: 6px 2px; font-size: 14px; text-align: center; }
+  [data-touch] .add { flex-direction: column; }
+  [data-touch] aside nav a { flex-direction: column; justify-content: center; gap: 2px; min-height: 60px; padding: 6px 2px; font-size: 13px; text-align: center; }
 }
 @media (max-width: 760px) {
-  .shell { display: block; padding-bottom: calc(var(--nav) + env(safe-area-inset-bottom)); }
+  .shell, [data-touch] .shell { --status: 0px; display: block; padding-bottom: calc(var(--nav) + env(safe-area-inset-bottom)); }
   aside, .long { display: none; }
   .mini, [data-touch] .mini { display: flex; align-items: center; }
-  .top { background: var(--tint); padding: 8px 18px; padding-top: max(8px, env(safe-area-inset-top)); gap: 10px; }
+  .top { padding: 8px 18px; padding-top: max(8px, env(safe-area-inset-top)); gap: 10px; }
   [data-framed] .top { padding-top: 42px; }
-  .top .search { background: var(--surface); }
   .top.plain .search { visibility: hidden; }
   .top .btn { padding: 6px 11px; }
   .search input { font-size: 16px; min-height: 40px; }
-  .tabs { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; position: fixed; inset: auto 0 0 0; z-index: 6; background: var(--bg); padding-bottom: env(safe-area-inset-bottom); }
+  .tabs { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; position: fixed; inset: auto 0 0 0; z-index: 6; background: var(--hi); box-shadow: 0 -1px 0 var(--line); padding-bottom: env(safe-area-inset-bottom); }
   .tabs a { display: grid; justify-items: center; align-content: center; gap: 2px; height: var(--nav); color: var(--muted); font-size: 11px; }
   .tabs a:hover { text-decoration: none; }
-  .tabs a.on { color: var(--accent); font-weight: 600; }
+  .tabs a svg { transition: translate .18s; } .tabs a:active svg { translate: 0 2px; }
+  .tabs a.on { color: var(--ink); font-weight: 600; } .tabs a.on svg { translate: 0 -1px; }
 }
 </style>

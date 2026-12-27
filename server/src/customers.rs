@@ -4,22 +4,21 @@ use serde_json::{Value, json};
 
 use crate::auth::User;
 use crate::db::{Sql, Store};
-use crate::p;
+use crate::{p, partners};
 use crate::pinyin::{name_key, name_span, pinyin_query};
 use crate::util::*;
 
 pub const STAGES: [&str; 6] = ["new", "following", "appointed", "visited", "won", "lost"];
 const RELATIONS: [&str; 6] = ["partner", "family", "friend", "bestie", "colleague", "other"];
-const CHANNELS: [&str; 4] = ["phone", "wechat", "visit", "other"];
 
 const SELECT: &str = "
-  SELECT c.id,c.name,c.phone,c.wechat,c.partner_name,c.wedding_date,c.stage,c.source_id,c.referrer_id,c.owner_id,c.category_id,
-    c.notes,c.next_follow_at,c.version,c.created_at,c.updated_at,c.deleted_at,
-    s.name AS source_name, s.code AS source_code, r.name AS referrer_name, u.name AS owner_name,
+  SELECT c.id,c.name,c.phone,c.wechat,c.partner_name,c.wedding_date,c.stage,c.source_id,c.referrer_id,c.partner_id,c.partner_staff_id,c.owner_id,c.category_id,
+    c.notes,c.version,c.created_at,c.updated_at,c.deleted_at,
+    s.name AS source_name, s.code AS source_code, r.name AS referrer_name, pt.name AS partner_staff_name, pn.name AS partner_shop, u.name AS owner_name, cu.name AS creator_name,
     (SELECT COUNT(*) FROM customers x WHERE x.referrer_id=c.id AND x.deleted_at IS NULL) AS referral_count,
     (SELECT group_concat(tag_id) FROM customer_tags t WHERE t.customer_id=c.id) AS tag_ids
   FROM customers c LEFT JOIN sources s ON s.id=c.source_id LEFT JOIN customers r ON r.id=c.referrer_id
-  LEFT JOIN users u ON u.id=c.owner_id";
+  LEFT JOIN partner_staff pt ON pt.id=c.partner_staff_id LEFT JOIN partners pn ON pn.id=c.partner_id LEFT JOIN users u ON u.id=c.owner_id LEFT JOIN users cu ON cu.id=c.created_by";
 
 #[derive(Default, Clone)]
 pub struct CustomerData {
@@ -31,11 +30,13 @@ pub struct CustomerData {
     pub stage: String,
     pub source_id: Option<i64>,
     pub referrer_id: Option<i64>,
+    /// The shop that sent them, and the person there if known. The person never belongs to another shop.
+    pub partner_id: Option<i64>,
+    pub partner_staff_id: Option<i64>,
     pub owner_id: Option<i64>,
     pub category_id: Option<i64>,
     pub tag_ids: Vec<i64>,
     pub notes: String,
-    pub next_follow_at: Option<String>,
 }
 
 pub fn can_see(u: &User, c: &Row) -> bool {
@@ -63,7 +64,7 @@ pub fn load(s: &Store, u: &User, id: i64, deleted: bool) -> Res<Row> {
 }
 
 /// `owner`: only this user's customers.
-fn filter(u: &User, owner: Option<i64>, q: &Row) -> Res<(String, Vec<Sql>)> {
+pub fn filter(u: &User, owner: Option<i64>, q: &Row) -> Res<(String, Vec<Sql>)> {
     let mut w: Vec<String> = vec![if q.s("deleted") == "1" && !u.sales() { "c.deleted_at IS NOT NULL" } else { "c.deleted_at IS NULL" }.into()];
     let mut p = p![];
     if let Some(id) = owner {
@@ -91,11 +92,10 @@ fn filter(u: &User, owner: Option<i64>, q: &Row) -> Res<(String, Vec<Sql>)> {
         w.push("c.stage=?".into());
         p.extend(p![one_of(q.at("stage"), &STAGES, "stage")?]);
     }
-    if q.s("owner") == "none" {
-        w.push("c.owner_id IS NULL".into());
-    }
-    for (key, col) in [("source", "source_id"), ("owner", "owner_id"), ("category", "category_id")] {
-        if q.truthy(key) && !(key == "owner" && q.s(key) == "none") {
+    for (key, col) in [("source", "source_id"), ("owner", "owner_id"), ("category", "category_id"), ("creator", "created_by"), ("partner", "partner_id"), ("partner_staff", "partner_staff_id")] {
+        if q.s(key) == "none" {
+            w.push(format!("c.{col} IS NULL"));
+        } else if q.truthy(key) {
             w.push(format!("c.{col}=?"));
             p.extend(p![id_of(q, key)?]);
         }
@@ -104,13 +104,17 @@ fn filter(u: &User, owner: Option<i64>, q: &Row) -> Res<(String, Vec<Sql>)> {
         w.push("EXISTS (SELECT 1 FROM customer_tags t WHERE t.customer_id=c.id AND t.tag_id=?)".into());
         p.extend(p![id_value(&t.into(), "tags")?]);
     }
-    if q.s("due") == "1" {
-        w.push("c.next_follow_at<=?".into());
-        p.extend(p![today()]);
+    // The month or year they were entered in, by the clock on the wall, and the one they marry in.
+    for (key, date) in [("month", "strftime('%Y-%m',c.created_at,'localtime')"), ("wedding", "c.wedding_date")] {
+        let period = period(q, key)?;
+        if !period.is_empty() {
+            w.push(format!("substr({date},1,{})=?", period.len()));
+            p.extend(p![period]);
+        }
     }
     Ok((w.join(" AND "), p))
 }
-fn own(u: &User) -> Option<i64> {
+pub fn own(u: &User) -> Option<i64> {
     u.sales().then_some(u.id)
 }
 fn with(mut a: Vec<Sql>, b: Vec<Sql>) -> Vec<Sql> {
@@ -118,18 +122,31 @@ fn with(mut a: Vec<Sql>, b: Vec<Sql>) -> Vec<Sql> {
     a
 }
 
+fn sorting(q: &Row) -> String {
+    let (col, down) = match q.s("sort") {
+        "name" => ("c.name_key", false),
+        "source" => ("s.sort*1000000+s.id", false),
+        "owner" => ("u.name", false),
+        "wedding" => ("c.wedding_date", false),
+        "referrals" => ("referral_count", true),
+        "added" => ("c.created_at", true),
+        _ => ("c.updated_at", true),
+    };
+    let down = match q.s("dir") {
+        "asc" => false,
+        "desc" => true,
+        _ => down,
+    };
+    // Clients without a value stay at the end either way.
+    format!("{col} {} NULLS LAST, c.id DESC", if down { "DESC" } else { "ASC" })
+}
+
 pub fn list(s: &Store, u: &User, q: &Row) -> Res {
     let (w, p) = filter(u, own(u), q)?;
-    let (size, page) = (30, page(q));
-    let sort = match q.s("sort") {
-        "wedding" => "c.wedding_date IS NULL, c.wedding_date",
-        "follow" => "c.next_follow_at IS NULL, c.next_follow_at",
-        "referrals" => "referral_count DESC",
-        _ => "c.updated_at DESC",
-    };
+    let (size, page, sort) = (30, page(q), sorting(q));
     let total = s.number(&format!("SELECT COUNT(*) FROM customers c WHERE {w}"), p.clone())?;
     let mut items = vec![];
-    for c in s.all(&format!("{SELECT} WHERE {w} ORDER BY {sort}, c.id DESC LIMIT ? OFFSET ?"), with(p, p![size, (page - 1) * size]))? {
+    for c in s.all(&format!("{SELECT} WHERE {w} ORDER BY {sort} LIMIT ? OFFSET ?"), with(p, p![size, (page - 1) * size]))? {
         let mut c = present(s, u, c)?;
         // Where a pinyin search matched; plain text matches are found by the page itself.
         for (key, col) in [("span", "name"), ("partner_span", "partner_name")] {
@@ -140,6 +157,32 @@ pub fn list(s: &Store, u: &User, q: &Row) -> Res {
         items.push(c);
     }
     Ok(json!({ "total": total, "page": page, "size": size, "items": items }))
+}
+
+/// Most clients that can be chosen at once.
+const CHOSEN: i64 = 500;
+
+/// Everyone in a filtered list, beyond the page being shown, in the same order.
+pub fn ids(s: &Store, u: &User, q: &Row) -> Res {
+    let (w, p) = filter(u, own(u), q)?;
+    // The sorting may use any column of the list.
+    Ok(s.all(&format!("{SELECT} WHERE {w} ORDER BY {} LIMIT {CHOSEN}", sorting(q)), p)?.iter().map(|c| c.at("id").clone()).collect())
+}
+
+/// The chosen clients with their orders, in the order given. Whoever has been deleted meanwhile is left out.
+pub fn printout(s: &Store, u: &User, body: &Value) -> Res {
+    let ids = obj(body)?.at("ids").as_array().filter(|l| !l.is_empty() && l.len() as i64 <= CHOSEN).ok_or_else(|| fail("invalid_input"))?;
+    let mut items: Vec<Row> = vec![];
+    for id in ids {
+        let id = id_value(id, "ids")?.ok_or_else(|| fail("invalid_input"))?;
+        let c = match load(s, u, id, false) {
+            Err(e) if e.code == "not_found" => continue,
+            c => c?,
+        };
+        items.push(merged(&present(s, u, c)?, &crate::orders::for_customer(s, id)?));
+    }
+    s.audit(Some(u.id), "customer.print", &items.len().to_string())?;
+    Ok(json!(items))
 }
 
 /// Everyone may attribute a referral to any customer, so this shows names of others' customers but masks phones.
@@ -173,19 +216,17 @@ pub fn detail(s: &Store, u: &User, id: i64) -> Res<Row> {
         None => false,
     };
     let mut c = present(s, u, c)?;
-    let follow_ups = s.all("SELECT f.*,u.name AS user_name FROM follow_ups f LEFT JOIN users u ON u.id=f.user_id WHERE customer_id=? ORDER BY f.id DESC", p![id])?;
     let relations = s.all("SELECT r.id,r.type,r.note,c.id AS customer_id,c.name,c.stage,c.owner_id FROM relations r
         JOIN customers c ON c.id=CASE WHEN r.a_id=?1 THEN r.b_id ELSE r.a_id END
         WHERE (r.a_id=?1 OR r.b_id=?1) AND c.deleted_at IS NULL ORDER BY r.id", p![id])?;
     let referrals = s.all("SELECT id AS customer_id,name,stage,created_at,owner_id FROM customers WHERE referrer_id=? AND deleted_at IS NULL ORDER BY id DESC", p![id])?;
-    c.insert("follow_ups".into(), json!(follow_ups));
     c.insert("relations".into(), relations.into_iter().map(see).collect());
     c.insert("referrals".into(), referrals.into_iter().map(see).collect());
     c.insert("referrer_open".into(), referrer_open.into());
     Ok(c)
 }
 
-fn parse(s: &Store, u: &User, input: &Value, old: Option<&Row>) -> Res<CustomerData> {
+pub fn parse(s: &Store, u: &User, input: &Value, old: Option<&Row>) -> Res<CustomerData> {
     let mut b = old.cloned().unwrap_or_default();
     if let Some(o) = old {
         b.insert("tag_ids".into(), json!(tag_ids(o)));
@@ -203,11 +244,12 @@ fn parse(s: &Store, u: &User, input: &Value, old: Option<&Row>) -> Res<CustomerD
         stage: one_of(&b.or("stage", "new"), &STAGES, "stage")?.into(),
         source_id: id_of(&b, "source_id")?,
         referrer_id: id_of(&b, "referrer_id")?,
+        partner_id: id_of(&b, "partner_id")?,
+        partner_staff_id: id_of(&b, "partner_staff_id")?,
         owner_id: if u.sales() { Some(u.id) } else { id_of(&b, "owner_id")? },
         category_id: id_of(&b, "category_id")?,
         tag_ids: vec![],
         notes: text(&b, "notes", 5000)?,
-        next_follow_at: date_of(&b, "next_follow_at")?,
     };
     for t in tags {
         let t = id_value(t, "tag_ids")?.ok_or_else(|| field("invalid_field", "tag_ids"))?;
@@ -221,11 +263,15 @@ fn parse(s: &Store, u: &User, input: &Value, old: Option<&Row>) -> Res<CustomerD
             return Err(field("invalid_field", kind));
         }
     }
-    let referral = match d.source_id {
-        Some(id) => s.get("SELECT * FROM sources WHERE id=?", p![id])?.ok_or_else(|| field("invalid_field", "source_id"))?.truthy("is_referral"),
-        None => false,
+    let source = match d.source_id {
+        Some(id) => s.get("SELECT * FROM sources WHERE id=?", p![id])?.ok_or_else(|| field("invalid_field", "source_id"))?,
+        None => Row::new(),
     };
-    if !referral {
+    if !source.truthy("is_partner") {
+        (d.partner_id, d.partner_staff_id) = (None, None);
+    }
+    partners::settle(s, obj(input)?, &mut d)?;
+    if !source.truthy("is_referral") {
         d.referrer_id = None;
     } else if d.referrer_id.is_none() {
         return Err(field("required_field", "referrer_id"));
@@ -234,6 +280,7 @@ fn parse(s: &Store, u: &User, input: &Value, old: Option<&Row>) -> Res<CustomerD
     if let Some(r) = d.referrer_id.filter(|r| Some(*r) != was("referrer_id")) {
         check_referrer(s, was("id"), r)?;
     }
+    partners::check(s, old, &d)?;
     if let Some(o) = d.owner_id.filter(|o| Some(*o) != was("owner_id")) {
         if !s.exists("SELECT 1 FROM users WHERE id=? AND active=1", p![o])? {
             return Err(field("invalid_field", "owner_id"));
@@ -255,6 +302,25 @@ pub fn check_referrer(s: &Store, id: Option<i64>, referrer: i64) -> Res<()> {
     Ok(())
 }
 
+/// Clients who may be the same person as the one being typed in, and why. A phone number or WeChat ID belongs to
+/// one person; a shared name proves nothing, so the page only shows these next to each other for staff to compare.
+pub fn similar(s: &Store, u: &User, body: &Value) -> Res {
+    let b = obj(body)?;
+    let (name, partner, wechat) = (text(b, "name", 60)?, text(b, "partner_name", 60)?, text(b, "wechat", 60)?);
+    let phone = normalize_phone(&text(b, "phone", 30)?);
+    let rows = s.all(&format!("SELECT * FROM ({SELECT} WHERE c.deleted_at IS NULL AND c.id<>?5) d JOIN (SELECT id AS same_id, CASE
+          WHEN ?1<>'' AND phone=?1 THEN 1 WHEN ?2<>'' AND wechat=?2 COLLATE NOCASE THEN 2
+          WHEN ?3<>'' AND name=?3 COLLATE NOCASE THEN 3
+          WHEN (?3<>'' AND partner_name=?3 COLLATE NOCASE) OR (?4<>'' AND name=?4 COLLATE NOCASE) THEN 4 END AS why FROM customers) w ON w.same_id=d.id
+        WHERE w.why IS NOT NULL ORDER BY w.why, d.updated_at DESC LIMIT 5"),
+        p![&phone, &wechat, &name, &partner, id_of(b, "id")?.unwrap_or(0)])?;
+    Ok(rows.iter().map(|c| {
+        let why = ["phone", "wechat", "name", "couple"][(c.i("why") - 1) as usize];
+        json!({ "id": can_see(u, c).then(|| c.i("id")), "name": c.s("name"), "phone": mask_phone(c.s("phone")), "partner_name": c.s("partner_name"),
+            "wedding_date": c.at("wedding_date"), "owner": c.s("owner_name"), "created_at": c.at("created_at"), "why": why })
+    }).collect())
+}
+
 fn check_duplicate(s: &Store, u: &User, phone: &str, me: i64, allow: bool) -> Res<()> {
     if phone.is_empty() || (allow && !u.sales()) {
         return Ok(());
@@ -266,13 +332,14 @@ fn check_duplicate(s: &Store, u: &User, phone: &str, me: i64, allow: bool) -> Re
 
 fn columns(d: &CustomerData) -> Vec<Sql> {
     p![&d.name, name_key(&d.name), &d.phone, &d.wechat, &d.partner_name, name_key(&d.partner_name), &d.wedding_date, &d.stage, d.source_id,
-        d.referrer_id, d.owner_id, d.category_id, &d.notes, &d.next_follow_at]
+        d.referrer_id, d.partner_id, d.partner_staff_id, d.owner_id, d.category_id, &d.notes]
 }
 pub fn insert(s: &Store, u: &User, d: &CustomerData) -> Res<i64> {
     let t = now();
     let id = s.insert("INSERT INTO customers (name,name_key,phone,wechat,partner_name,partner_key,wedding_date,stage,source_id,
-      referrer_id,owner_id,category_id,notes,next_follow_at,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", with(columns(d), p![u.id, &t, &t]))?;
+      referrer_id,partner_id,partner_staff_id,owner_id,category_id,notes,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", with(columns(d), p![u.id, &t, &t]))?;
     set_tags(s, id, &d.tag_ids)?;
+    partners::sync(s, id)?;
     Ok(id)
 }
 fn set_tags(s: &Store, id: i64, tags: &[i64]) -> Res<()> {
@@ -284,8 +351,9 @@ fn set_tags(s: &Store, id: i64, tags: &[i64]) -> Res<()> {
 }
 pub fn save(s: &Store, id: i64, d: &CustomerData) -> Res<()> {
     s.run("UPDATE customers SET name=?,name_key=?,phone=?,wechat=?,partner_name=?,partner_key=?,wedding_date=?,stage=?,
-      source_id=?,referrer_id=?,owner_id=?,category_id=?,notes=?,next_follow_at=?,updated_at=?,version=version+1 WHERE id=?", with(columns(d), p![now(), id]))?;
-    set_tags(s, id, &d.tag_ids)
+      source_id=?,referrer_id=?,partner_id=?,partner_staff_id=?,owner_id=?,category_id=?,notes=?,updated_at=?,version=version+1 WHERE id=?", with(columns(d), p![now(), id]))?;
+    set_tags(s, id, &d.tag_ids)?;
+    partners::sync(s, id)
 }
 
 pub fn create(s: &Store, u: &User, body: &Value) -> Res {
@@ -316,12 +384,15 @@ pub fn update(s: &Store, u: &User, id: i64, body: &Value) -> Res {
 }
 
 pub fn remove(s: &Store, u: &User, id: i64, deleted: bool) -> Res<()> {
-    let c = load(s, u, id, true)?;
-    if deleted && s.exists("SELECT 1 FROM orders WHERE customer_id=? AND (status IN ('booked','out','settle') OR paid<>due OR held<>0)", p![id])? {
-        return Err(fail("has_orders").status(409));
-    }
-    s.run("UPDATE customers SET deleted_at=?,updated_at=?,version=version+1 WHERE id=?", p![deleted.then(now), now(), id])?;
-    s.audit(Some(u.id), if deleted { "customer.delete" } else { "customer.restore" }, c.s("name"))
+    s.tx(|| {
+        let c = load(s, u, id, true)?;
+        if deleted && s.exists("SELECT 1 FROM orders WHERE customer_id=? AND (status IN ('booked','out','settle') OR paid<>due OR held<>0)", p![id])? {
+            return Err(fail("has_orders").status(409));
+        }
+        s.run("UPDATE customers SET deleted_at=?,updated_at=?,version=version+1 WHERE id=?", p![deleted.then(now), now(), id])?;
+        partners::sync(s, id)?;
+        s.audit(Some(u.id), if deleted { "customer.delete" } else { "customer.restore" }, c.s("name"))
+    })
 }
 
 pub fn reveal(s: &Store, u: &User, id: i64) -> Res {
@@ -330,19 +401,6 @@ pub fn reveal(s: &Store, u: &User, id: i64) -> Res {
         s.audit(Some(u.id), "customer.reveal", c.s("name"))?;
     }
     Ok(json!({ "phone": c.s("phone") }))
-}
-
-pub fn follow(s: &Store, u: &User, id: i64, body: &Value) -> Res<()> {
-    let b = obj(body)?;
-    s.tx(|| {
-        let c = load(s, u, id, false)?;
-        let next = date_of(b, "next_at")?;
-        let stage = if b.truthy("stage") { one_of(b.at("stage"), &STAGES, "stage")? } else { c.s("stage") };
-        s.run("INSERT INTO follow_ups (customer_id,user_id,channel,content,next_at,created_at) VALUES (?,?,?,?,?,?)",
-            p![id, u.id, one_of(b.at("channel"), &CHANNELS, "channel")?, required(b, "content", 2000)?, &next, now()])?;
-        s.run("UPDATE customers SET next_follow_at=?,stage=?,updated_at=?,version=version+1 WHERE id=?", p![&next, stage, now(), id])?;
-        Ok(())
-    })
 }
 
 pub fn relate(s: &Store, u: &User, id: i64, body: &Value) -> Res<()> {
@@ -417,7 +475,6 @@ pub fn home(s: &Store, u: &User) -> Res<Row> {
     };
     let t = today();
     Ok(Row::from_iter([
-        ("due".to_string(), pick("c.next_follow_at<=?", "c.next_follow_at", 50, p![&t])?),
         ("weddings".to_string(), pick("c.wedding_date BETWEEN ? AND ? AND c.stage<>'lost'", "c.wedding_date", 20, p![&t, add_days(&t, 45)])?),
         ("recent".to_string(), pick("1=1", "c.created_at DESC, c.id DESC", 8, p![])?),
         ("today".to_string(), t.into()),
@@ -426,11 +483,7 @@ pub fn home(s: &Store, u: &User) -> Res<Row> {
 
 pub fn calendar(s: &Store, u: &User, from: &str, to: &str) -> Res<Vec<Row>> {
     let (w, p) = filter(u, own(u), &Row::new())?;
-    let mut events = vec![];
-    for (kind, col) in [("follow", "next_follow_at"), ("wedding", "wedding_date")] {
-        events.extend(s.all(&format!("SELECT c.id,c.name,c.stage,c.{col} AS date,'{kind}' AS type FROM customers c WHERE {w} AND c.{col} BETWEEN ? AND ? ORDER BY c.{col},c.id"), with(p.clone(), p![from, to]))?);
-    }
-    Ok(events)
+    s.all(&format!("SELECT c.id,c.name,c.stage,c.wedding_date AS date,'wedding' AS type FROM customers c WHERE {w} AND c.wedding_date BETWEEN ? AND ? ORDER BY c.wedding_date,c.id"), with(p, p![from, to]))
 }
 
 pub fn export_rows(s: &Store) -> Res<Vec<Row>> {

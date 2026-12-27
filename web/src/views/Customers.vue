@@ -1,12 +1,19 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, inject, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { get } from '../api'
+import { api, get, post } from '../api'
+import AppointmentForm from '../components/AppointmentForm.vue'
 import Chips from '../components/Chips.vue'
+import ContextMenu, { type Action } from '../components/ContextMenu.vue'
+import CustomerForm from '../components/CustomerForm.vue'
+import DateInput from '../components/DateInput.vue'
 import Mark from '../components/Mark.vue'
-import { date, t } from '../i18n'
+import Merge from '../components/Merge.vue'
+import { columns, isUsual, offered, toggleColumn, usualColumns } from '../columns'
+import { copy } from '../copy'
+import { date, dateTime, periodLabel, t } from '../i18n'
 import { matchAt } from '../search'
-import { app, isManager, sourceName, STAGES, useLoad } from '../store'
+import { app, ask, isManager, MOST, picked, sourceName, STAGES, toast, useAction, useLoad } from '../store'
 const route = useRoute(), router = useRouter()
 const qs = () => new URLSearchParams(Object.entries(route.query).filter(([, v]) => v) as [string, string][])
 const { data, error, load } = useLoad(() => get(`/api/customers?${qs()}`))
@@ -17,66 +24,170 @@ const val = (k: string) => String(route.query[k] ?? '')
 const also = (c: any) => [['f.partner_name', c.partner_name, c.partner_span], ['f.wechat', c.wechat]].filter(([, v, span]) => v && val('q') && (span || matchAt(v, val('q')))) as [string, string, [number, number]?][]
 const tags = computed(() => val('tags').split(',').filter(Boolean))
 const toggleTag = (id: number) => { const s = String(id); set('tags', (tags.value.includes(s) ? tags.value.filter((x) => x !== s) : [...tags.value, s]).join(',')) }
-const filters = ['stage', 'source', 'category', 'tags', 'owner', 'due', 'deleted']
+const filters = ['stage', 'source', 'partner', 'partner_staff', 'tags', 'owner', 'creator', 'month', 'wedding', 'deleted']
 const count = computed(() => filters.filter((k) => val(k)).length)
+/** Dates of what happened start with the newest, everything else with the first. Mirrors the server. */
+const DOWN = ['recent', 'added', 'referrals']
+const by = computed(() => val('sort') || 'recent')
+const down = computed(() => (val('dir') ? val('dir') === 'desc' : DOWN.includes(by.value)))
+const order = (k: string, desc = k === by.value ? !down.value : DOWN.includes(k)) =>
+  router.replace({ query: { ...route.query, sort: k === 'recent' ? undefined : k, dir: desc === DOWN.includes(k) ? undefined : desc ? 'desc' : 'asc', page: undefined } })
+const aria = (k: string) => (by.value !== k ? 'none' : down.value ? 'descending' : 'ascending')
+/** Who and which month, spelled out next to the count. Other filters narrow the count as well. */
+const shop = computed(() => app.partners.find((p) => String(p.id) === val('partner')))
+const setShop = (v: string) => router.replace({ query: { ...route.query, partner: v || undefined, partner_staff: undefined, page: undefined } })
+const added = computed(() => [shop.value?.name, shop.value && (val('partner_staff') === 'none' ? t('shops.no_staff') : shop.value.staff.find((x) => String(x.id) === val('partner_staff'))?.name), app.users.find((u) => String(u.id) === val('creator'))?.name, periodLabel(val('month'))].filter(Boolean).join(' · '))
 const open = ref(false)
-const clear = () => router.replace({ query: { q: val('q') || undefined } })
+/** Choosing several: a row is ticked instead of opened. Deleted clients cannot be chosen. */
+const many = ref(picked.size > 0)
+const choosing = computed(() => many.value && !val('deleted'))
+const add = (ids: number[]) => { for (const id of ids) { if (picked.size >= MOST && !picked.has(id)) return toast(t('pick.most', { n: MOST }), true); picked.add(id) } }
+const toggle = (id: number) => { if (!picked.delete(id)) add([id]) }
+const page = computed<number[]>(() => data.value?.items.map((c: any) => c.id) ?? [])
+const whole = computed(() => page.value.length > 0 && page.value.every((id) => picked.has(id)))
+const togglePage = () => { if (whole.value) page.value.forEach((id) => picked.delete(id)); else add(page.value) }
+const { busy, run } = useAction()
+const all = () => run(async () => add(await get(`/api/customers/ids?${qs()}`)))
+const stop = () => { many.value = false; picked.clear() }
+/** A click opens the form right here. A deleted client cannot be edited, so that one opens as a page. */
+const editing = ref<any>(null), visiting = ref(0), merging = ref(0)
+const visit = (c: any) => router.push(`/customers/${c.id}`)
+const edit = (c: any) => run(async () => (editing.value = await get(`/api/customers/${c.id}`)))
+const enter = (c: any) => { if (choosing.value) toggle(c.id); else if (val('deleted')) visit(c); else edit(c) }
+/** The name is still a link, so that Ctrl or the middle button opens the client's page in a new tab. */
+const follow = (c: any, e: MouseEvent) => { if (!choosing.value && (e.ctrlKey || e.metaKey || e.shiftKey)) return; e.preventDefault(); enter(c) }
+const newOrder = inject<(p?: any) => void>('order')!
+const gone = (c: any) => { picked.delete(c.id); if (page.value.length === 1 && data.value.page > 1) set('page', String(data.value.page - 1)); else load() }
+async function remove(c: any) { if (await ask(t('customer.delete_ask', { name: c.name }), t('delete'), true) && (await run(() => api('DELETE', `/api/customers/${c.id}`), t('customer.deleted_done')))) gone(c) }
+async function restore(c: any) { if (await run(() => post(`/api/customers/${c.id}/restore`), t('saved'))) gone(c) }
+const context = ref<{ key: number; x: number; y: number; name: string; groups: Action[][] } | null>(null)
+let opened = 0
+function actions(c: any): Action[][] {
+  const show = { label: t('customer.open'), run: () => visit(c) }
+  if (val('deleted')) return [[show, { label: t('restore'), run: () => restore(c) }]]
+  return [
+    [{ label: t('edit'), run: () => edit(c) }, show],
+    [{ label: t('order.add'), run: () => newOrder({ customer: c }) }, { label: t('appt.add'), run: () => (visiting.value = c.id) }, { label: t('nav.graph'), run: () => router.push(`/graph?focus=${c.id}`) }],
+    [...(c.phone && !c.phone_masked ? [{ label: t('customer.copy_phone'), run: () => copy(c.phone) }] : []), ...(c.wechat ? [{ label: t('customer.copy_wechat'), run: () => copy(c.wechat) }] : [])],
+    [...(choosing.value ? [] : [{ label: t('pick.start'), run: () => { many.value = true; add([c.id]) } }]), { label: t('print.do'), run: () => router.push(`/print?ids=${c.id}`) }],
+    isManager() ? [{ label: t('merge.do'), run: () => (merging.value = c.id) }, { label: t('delete'), run: () => remove(c), danger: true }] : [],
+  ]
+}
+function rightClick(c: any, e: MouseEvent) {
+  const at = (e.target as Element).getBoundingClientRect(), [x, y] = e.clientX || e.clientY ? [e.clientX, e.clientY] : [at.left, at.bottom + 4]
+  context.value = { key: ++opened, x, y, name: c.name, groups: actions(c) }
+}
+const clear = () => router.replace({ query: { q: val('q') || undefined, sort: val('sort') || undefined, dir: val('dir') || undefined } })
 const pages = computed(() => Math.max(1, Math.ceil((data.value?.total ?? 0) / (data.value?.size ?? 30))))
 const pick = (e: Event) => (e.target as HTMLSelectElement).value
+/** The introducer or partner shop stands below the source, unless it has a column of its own. */
+const has = (k: string) => columns.value.some((x) => x.key === k)
+const under = (c: any) => [!has('referrer') && c.referrer_name, !has('shop') && c.partner_shop, !has('staff') && c.partner_staff_name].filter(Boolean).join(' · ')
+const cell = (c: any, k: string) => ({
+  wechat: c.wechat, partner_name: c.partner_name, source: c.source_name ? sourceName({ code: c.source_code, name: c.source_name }) : '', referrer: c.referrer_name, shop: c.partner_shop, staff: c.partner_staff_name,
+  wedding: date(c.wedding_date), owner: c.owner_name, creator: c.creator_name, created: dateTime(c.created_at), updated: dateTime(c.updated_at), notes: c.notes,
+} as Record<string, string>)[k] ?? ''
+/** Right-clicking the head, or the button above the list, opens the choice of columns there. */
+const menu = ref<HTMLElement | null>(null)
+function arrange(e: MouseEvent) {
+  const el = menu.value!, at = (e.currentTarget as HTMLElement).getBoundingClientRect()
+  el.showPopover()
+  const [x, y] = e.type === 'contextmenu' && (e.clientX || e.clientY) ? [e.clientX, e.clientY] : [at.left, at.bottom + 4]
+  el.style.left = `${Math.max(8, Math.min(x, innerWidth - el.offsetWidth - 8))}px`
+  el.style.top = `${Math.max(8, Math.min(y, innerHeight - el.offsetHeight - 8))}px`
+}
 </script>
 <template>
   <div class="page">
     <div class="row between"><h1>{{ t(val('deleted') ? 'customers.deleted' : 'nav.people') }} <span v-if="data" class="muted num total">{{ data.total }}</span></h1>
-      <button class="btn fold-btn" :aria-expanded="open" @click="open = !open">{{ t('filter') }}<b v-if="count" class="num">{{ count }}</b></button></div>
+      <span class="row"><RouterLink v-if="isManager() && !val('deleted')" to="/duplicates" class="btn">{{ t('dup.title') }}</RouterLink>
+      <button v-if="data?.items.length && !val('deleted')" class="btn" :aria-pressed="choosing" @click="many ? stop() : (many = true)">{{ t(choosing ? 'pick.done' : 'pick.start') }}</button>
+      <button v-if="data?.items.length" class="btn desk" @click="arrange">{{ t('columns.title') }}</button>
+      <button class="btn fold-btn" :aria-expanded="open" @click="open = !open">{{ t('filter') }}<b v-if="count" class="num">{{ count }}</b></button></span></div>
     <div class="filters" :class="{ open }">
       <select :value="val('stage')" :aria-label="t('f.stage')" @change="set('stage', pick($event))"><option value="">{{ t('f.stage') }}</option><option v-for="s in STAGES" :key="s" :value="s">{{ t(`stage.${s}`) }}</option></select>
-      <select :value="val('source')" :aria-label="t('f.source_id')" @change="set('source', pick($event))"><option value="">{{ t('f.source_id') }}</option><option v-for="s in app.sources" :key="s.id" :value="s.id">{{ sourceName(s) }}</option></select>
-      <select :value="val('category')" :aria-label="t('f.category')" @change="set('category', pick($event))"><option value="">{{ t('f.category') }}</option><option v-for="l in app.labels.filter((l) => l.kind === 'category')" :key="l.id" :value="l.id">{{ l.name }}</option></select>
+      <select :value="val('source')" :aria-label="t('f.source_id')" @change="set('source', pick($event))"><option value="">{{ t('f.source_id') }}</option><option value="none">{{ t('board.no_source') }}</option><option v-for="s in app.sources" :key="s.id" :value="s.id">{{ sourceName(s) }}</option></select>
+      <select v-if="app.partners.length" :value="val('partner')" :aria-label="t('f.partner_shop')" @change="setShop(pick($event))"><option value="">{{ t('f.partner_shop') }}</option><option v-for="p in app.partners" :key="p.id" :value="p.id">{{ p.name }}</option></select>
+      <select v-if="shop" :value="val('partner_staff')" :aria-label="t('f.partner_staff_id')" @change="set('partner_staff', pick($event))"><option value="">{{ t('f.partner_staff_id') }}</option><option value="none">{{ t('shops.no_staff') }}</option><option v-for="x in shop.staff" :key="x.id" :value="x.id">{{ x.name }}</option></select>
       <select v-if="isManager()" :value="val('owner')" :aria-label="t('f.owner_id')" @change="set('owner', pick($event))"><option value="">{{ t('f.owner_id') }}</option><option value="none">{{ t('unassigned') }}</option><option v-for="u in app.users" :key="u.id" :value="u.id">{{ u.name }}</option></select>
-      <select :value="val('sort') || 'recent'" :aria-label="t('sort')" @change="set('sort', pick($event))"><option v-for="s in ['recent', 'follow', 'wedding', 'referrals']" :key="s" :value="s">{{ t(`sort.${s}`) }}</option></select>
-      <label class="check"><input type="checkbox" :checked="!!val('due')" @change="set('due', val('due') ? '' : '1')" />{{ t('home.due') }}</label>
+      <select v-if="isManager()" :value="val('creator')" :aria-label="t('f.creator')" @change="set('creator', pick($event))"><option value="">{{ t('f.creator') }}</option><option v-for="u in app.users" :key="u.id" :value="u.id">{{ u.name }}</option></select>
+      <div class="month small muted">{{ t('f.month') }}<DateInput month :model-value="val('month')" :label="t('f.month')" @update:model-value="set('month', $event)" /></div>
+      <div class="month small muted">{{ t('f.wedding_date') }}<DateInput month :model-value="val('wedding')" :label="t('f.wedding_date')" @update:model-value="set('wedding', $event)" /></div>
+      <span class="order"><select :value="by" :aria-label="t('sort')" @change="order(pick($event), DOWN.includes(pick($event)))"><option v-for="s in ['recent', 'added', 'name', 'wedding', 'source', ...(isManager() ? ['owner'] : []), 'referrals']" :key="s" :value="s">{{ t(`sort.${s}`) }}</option></select><button class="btn bare by on" :aria-label="t(down ? 'sort.desc' : 'sort.asc')" :title="t(down ? 'sort.desc' : 'sort.asc')" @click="order(by)"><i :class="{ down }" /></button></span>
       <label v-if="isManager()" class="check"><input type="checkbox" :checked="!!val('deleted')" @change="set('deleted', val('deleted') ? '' : '1')" />{{ t('customers.deleted') }}</label>
       <button v-for="l in app.labels.filter((l) => l.kind === 'tag')" :key="l.id" class="tag" :class="{ on: tags.includes(String(l.id)) }" :aria-pressed="tags.includes(String(l.id))" @click="toggleTag(l.id)"><span class="chip" :class="`c-${l.color}`">#{{ l.name }}</span></button>
       <button v-if="count" class="btn bare" @click="clear">{{ t('filter.clear') }}</button>
     </div>
     <p v-if="error" class="note bad">{{ error }}</p>
+    <p v-if="data && added" class="added">{{ added }} <b class="num">{{ t('customers.added_n', { n: data.total }) }}</b></p>
     <section v-if="data?.items.length" class="panel">
       <div class="desk scroll"><table>
-        <thead><tr><th>{{ t('f.name') }}</th><th>{{ t('f.phone') }}</th><th>{{ t('f.source_id') }}</th><th>{{ t('f.wedding_date') }}</th><th>{{ t('f.next_follow_at') }}</th><th v-if="isManager()">{{ t('f.owner_id') }}</th></tr></thead>
-        <tbody><tr v-for="c in data.items" :key="c.id" @click="router.push(`/customers/${c.id}`)">
-          <td><RouterLink :to="`/customers/${c.id}`" class="name" @click.stop><Mark :text="c.name" :q="val('q')" :span="c.span" /></RouterLink> <span v-if="c.referral_count" class="small muted">{{ t('customers.introduced', { n: c.referral_count }) }}</span><br /><Chips :stage="c.stage" :category="c.category_id" :tags="c.tag_ids" /><div v-for="[k, v, s] in also(c)" :key="k" class="small muted">{{ t(k) }} <Mark :text="v" :q="val('q')" :span="s" /></div></td>
-          <td class="num"><Mark :text="c.phone" :q="val('q')" /></td>
-          <td>{{ c.source_name ? sourceName({ code: c.source_code, name: c.source_name }) : '' }}<div v-if="c.referrer_name" class="small muted">{{ c.referrer_name }}</div></td>
-          <td class="num">{{ date(c.wedding_date) }}</td><td class="num">{{ date(c.next_follow_at) }}</td><td v-if="isManager()">{{ c.owner_name }}</td></tr></tbody>
+        <thead :title="t('columns.hint')" @contextmenu.prevent="arrange"><tr><th v-if="choosing" class="tick"><input type="checkbox" :checked="whole" :aria-label="t('pick.page')" @change="togglePage" /></th><th :aria-sort="aria('name')"><button class="by" :class="{ on: by === 'name' }" @click="order('name')">{{ t('f.name') }}<i :class="{ down }" /></button></th><th v-for="x in columns" :key="x.key" :aria-sort="x.sort ? aria(x.sort) : undefined"><button v-if="x.sort" class="by" :class="{ on: by === x.sort }" @click="order(x.sort)">{{ t(x.name) }}<i :class="{ down }" /></button><template v-else>{{ t(x.name) }}</template></th></tr></thead>
+        <tbody><tr v-for="c in data.items" :key="c.id" :class="{ chosen: choosing && picked.has(c.id) }" @click="enter(c)" @contextmenu.prevent="rightClick(c, $event)">
+          <td v-if="choosing" class="tick"><input type="checkbox" :checked="picked.has(c.id)" :aria-label="c.name" @click.stop @change="toggle(c.id)" /></td><td><RouterLink :to="`/customers/${c.id}`" class="name" @click.capture.stop="follow(c, $event)"><Mark :text="c.name" :q="val('q')" :span="c.span" /></RouterLink> <span v-if="c.referral_count" class="small muted">{{ t('customers.introduced', { n: c.referral_count }) }}</span><br /><Chips :stage="c.stage" :tags="c.tag_ids" /><div v-for="[k, v, s] in also(c)" :key="k" class="small muted">{{ t(k) }} <Mark :text="v" :q="val('q')" :span="s" /></div></td>
+          <td v-for="x in columns" :key="x.key" :class="{ num: ['phone', 'wechat', 'wedding'].includes(x.key), 'num muted': x.key === 'created' || x.key === 'updated', long: x.key === 'notes' }" :title="x.key === 'notes' ? c.notes : undefined"><Mark v-if="x.key === 'phone'" :text="c.phone" :q="val('q')" /><template v-else>{{ cell(c, x.key) }}</template>
+            <div v-if="x.key === 'source' && under(c)" class="small muted">{{ under(c) }}</div></td></tr></tbody>
       </table></div>
-      <ul class="list phone"><li v-for="c in data.items" :key="c.id"><RouterLink class="item" :to="`/customers/${c.id}`">
-        <span class="grow"><span class="row between"><b><Mark :text="c.name" :q="val('q')" :span="c.span" /></b><span class="small muted num"><Mark :text="c.phone" :q="val('q')" /></span></span><Chips :stage="c.stage" :category="c.category_id" :tags="c.tag_ids" />
+      <ul class="list phone"><li v-for="c in data.items" :key="c.id" @contextmenu.prevent="rightClick(c, $event)"><RouterLink class="item" :class="{ chosen: choosing && picked.has(c.id) }" :to="`/customers/${c.id}`" @click.capture="follow(c, $event)">
+        <input v-if="choosing" type="checkbox" class="box" :checked="picked.has(c.id)" tabindex="-1" aria-hidden="true" /><span class="grow"><span class="row between"><b><Mark :text="c.name" :q="val('q')" :span="c.span" /></b><span class="small muted num"><Mark :text="c.phone" :q="val('q')" /></span></span><Chips :stage="c.stage" :tags="c.tag_ids" />
           <span v-for="[k, v, s] in also(c)" :key="k" class="small muted line">{{ t(k) }} <Mark :text="v" :q="val('q')" :span="s" /></span>
-          <span class="small muted line"><template v-if="c.wedding_date">{{ t('f.wedding_date') }} {{ date(c.wedding_date) }}</template><template v-if="c.referrer_name"> · {{ t('customers.by', { name: c.referrer_name }) }}</template></span></span></RouterLink></li></ul>
+          <span class="small muted line"><template v-if="c.wedding_date">{{ t('f.wedding_date') }} {{ date(c.wedding_date) }}</template><template v-if="c.referrer_name"> · {{ t('customers.by', { name: c.referrer_name }) }}</template><template v-if="c.partner_shop"> · {{ [c.partner_shop, c.partner_staff_name].filter(Boolean).join(' ') }}</template></span>
+          <span class="small muted line num">{{ t('created') }} {{ dateTime(c.created_at) }}</span></span></RouterLink></li></ul>
     </section>
     <p v-else-if="data" class="panel empty">{{ t(val('q') || count ? 'customers.no_match' : 'customers.none') }}</p>
     <div v-if="pages > 1" class="row pager"><button class="btn" :disabled="data!.page <= 1" @click="set('page', String(data!.page - 1))">{{ t('prev') }}</button><span class="num">{{ data!.page }} / {{ pages }}</span><button class="btn" :disabled="data!.page >= pages" @click="set('page', String(data!.page + 1))">{{ t('next') }}</button></div>
+    <div v-if="choosing" class="picks" role="region" :aria-label="t('pick.start')"><b class="num">{{ t('pick.n', { n: picked.size }) }}</b>
+      <button class="btn bare" :disabled="!page.length" @click="togglePage">{{ t(whole ? 'pick.page_off' : 'pick.page') }}</button>
+      <button v-if="pages > 1" class="btn bare" :disabled="busy" @click="all">{{ t('pick.all', { n: data!.total }) }}</button>
+      <button v-if="picked.size" class="btn bare" @click="picked.clear()">{{ t('pick.none') }}</button>
+      <button class="btn main" :disabled="!picked.size" @click="router.push('/print')">{{ t('print.preview') }}</button></div>
+    <div ref="menu" class="columns" popover role="group" :aria-label="t('columns.title')"><label v-for="x in offered" :key="x.key" class="check"><input type="checkbox" :checked="has(x.key)" @change="toggleColumn(x.key)" />{{ t(x.name) }}</label>
+      <button class="btn bare" :disabled="isUsual" @click="usualColumns">{{ t('columns.usual') }}</button></div>
+    <ContextMenu v-if="context" v-bind="context" @close="context = null" />
+    <CustomerForm v-if="editing" :customer="editing" link @close="editing = null" @saved="editing = null; load()" />
+    <AppointmentForm v-if="visiting" :customer="visiting" @close="visiting = 0" @saved="visiting = 0; load()" />
+    <Merge v-if="merging" :id="merging" @close="merging = 0" @saved="merging = 0; load()" />
   </div>
 </template>
 <style scoped>
+.columns { position: fixed; inset: auto; margin: 0; padding: 8px; min-width: 170px; max-height: calc(100dvh - 16px); overflow: auto; border: 0; border-radius: var(--r-l); background: var(--surface); color: var(--ink); box-shadow: var(--lift), 0 0 0 1px var(--line); }
+.columns .check { display: flex; align-items: center; padding: 7px 10px; border-radius: var(--r-s); cursor: pointer; } .columns .check:hover { background: var(--sunken); } .columns input { margin: 0; } .columns .btn { width: 100%; }
+td.long { max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
 .total { font-weight: 400; font-size: 16px; }
 .filters { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; }
 .filters select { width: auto; max-width: 170px; }
-.tag { border: 0; border-radius: var(--r); padding: 3px; background: none; }
-.tag.on { background: var(--sunken); } .tag.on .chip { color: var(--ink); font-weight: 600; }
+.tag { border: 0; border-radius: var(--r); padding: 4px 9px; background: none; }
+.tag:hover { background: var(--hi); } .tag.on { background: var(--hi); box-shadow: var(--rest); } .tag.on .chip { color: var(--ink); font-weight: 600; }
+.order { display: inline-flex; align-items: center; }
+.by { display: inline-flex; align-items: center; gap: 5px; }
+th .by { margin: -10px -12px; padding: 10px 12px; border: 0; border-radius: var(--r-s); background: none; color: inherit; font-weight: inherit; transition: background .15s, color .15s; }
+th .by.on { color: var(--ink); font-weight: 600; }
+/* The arrow shows where the list is sorted, and faintly under the pointer where it could be. */
+.by i { width: 12px; height: 12px; background: currentColor; opacity: 0; transition: rotate .18s, opacity .15s; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 10V2M2.500 5.500 6 2l3.500 3.500'/%3E%3C/svg%3E") center / contain no-repeat; }
+.by.on i { opacity: 1; } .by.on i.down { rotate: 180deg; }
+@media (hover: hover) { th .by:hover { background: var(--hi); color: var(--ink); } th .by:hover:not(.on) i { opacity: .4; } }
 .fold-btn, .phone { display: none; }
 tbody tr { cursor: pointer; }
-@media (hover: hover) { tbody tr:hover { background: var(--sunken); } }
-.name { font-weight: 600; color: var(--ink); }
+tbody tr:active { background: var(--sunken); }
+@media (hover: hover) { tbody tr:hover .name { color: var(--accent); } }
+.name { font-weight: 600; color: var(--ink); transition: color .15s; }
 .line { display: block; }
 td:not(:first-child), th { white-space: nowrap; }
 .filters .check { align-items: center; } .filters .check input { margin: 0; }
+.month { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; } .month .date { width: 140px; }
+.added b { font-size: 18px; margin-left: 6px; }
 .pager { justify-content: center; }
+.tick { width: 1px; } .tick input, .box { width: 18px; height: 18px; margin: 0; display: block; accent-color: var(--accent); cursor: pointer; flex: none; } .box { pointer-events: none; }
+tr.chosen td, .item.chosen { background: var(--hi); }
+.picks { position: sticky; bottom: calc(18px + var(--status)); z-index: 4; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; width: fit-content; max-width: 100%; margin: 0 auto; padding: 8px 10px 8px 18px; border-radius: var(--r-l); background: var(--surface); box-shadow: var(--lift), 0 0 0 1px var(--line); --hi: var(--sunken); }
+.picks .main { margin-left: 8px; }
 /* The table is too wide for an upright tablet. */
 @media (max-width: 1100px) { [data-touch] .desk { display: none; } [data-touch] .phone { display: block; } }
 @media (max-width: 760px) {
+  .picks { bottom: calc(var(--nav) + env(safe-area-inset-bottom) + 10px); }
   .desk { display: none; } .phone { display: block; } .fold-btn { display: inline-flex; }
   .filters { display: none; } .filters.open { display: flex; }
-  .filters select { width: calc(50% - 11px); max-width: none; }
+  .month { width: 100%; } .month .date { flex: 1; }
+  .filters select, .order { width: calc(50% - 11px); max-width: none; } .order select { flex: 1; width: auto; min-width: 0; }
 }
 </style>
