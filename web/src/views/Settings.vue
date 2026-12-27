@@ -1,23 +1,26 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent } from 'vue'
+import { computed, defineAsyncComponent, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import Icon from '../components/Icon.vue'
 import { t } from '../i18n'
 import { app, isManager, isOwner } from '../store'
-const C: Record<string, any> = {
-  me: defineAsyncComponent(() => import('./settings/Me.vue')), access: defineAsyncComponent(() => import('./settings/Access.vue')),
-  lists: defineAsyncComponent(() => import('./settings/Lists.vue')), data: defineAsyncComponent(() => import('./settings/Data.vue')),
-  partners: defineAsyncComponent(() => import('./settings/Partners.vue')),
-  rental: defineAsyncComponent(() => import('./settings/Rental.vue')),
-  users: defineAsyncComponent(() => import('./settings/Users.vue')), brand: defineAsyncComponent(() => import('./settings/Brand.vue')),
-  languages: defineAsyncComponent(() => import('./settings/Languages.vue')), backup: defineAsyncComponent(() => import('./settings/Backup.vue')),
-  update: defineAsyncComponent(() => import('./settings/Update.vue')),
-  audit: defineAsyncComponent(() => import('./settings/Audit.vue')),
+const LOAD: Record<string, () => Promise<any>> = {
+  me: () => import('./settings/Me.vue'), access: () => import('./settings/Access.vue'),
+  lists: () => import('./settings/Lists.vue'), data: () => import('./settings/Data.vue'),
+  partners: () => import('./settings/Partners.vue'),
+  rental: () => import('./settings/Rental.vue'),
+  users: () => import('./settings/Users.vue'), brand: () => import('./settings/Brand.vue'),
+  languages: () => import('./settings/Languages.vue'), backup: () => import('./settings/Backup.vue'),
+  update: () => import('./settings/Update.vue'),
+  audit: () => import('./settings/Audit.vue'),
 }
+const C = Object.fromEntries(Object.entries(LOAD).map(([k, f]) => [k, defineAsyncComponent(f)]))
 const route = useRoute()
 const tabs = computed(() => ['me', 'access', ...(isManager() ? ['lists', 'partners', 'data'] : []), ...(isOwner() ? ['users', 'rental', 'brand', 'languages', 'backup', 'update', 'audit'] : [])])
 const chosen = computed(() => tabs.value.includes(String(route.params.tab)))
 const tab = computed(() => (chosen.value ? String(route.params.tab) : 'me'))
+// Fetched ahead, so a tab never opens empty first.
+onMounted(() => tabs.value.forEach((x) => LOAD[x]().catch(() => {})))
 </script>
 <template>
   <div class="page" :class="{ chosen }">
@@ -36,7 +39,7 @@ const tab = computed(() => (chosen.value ? String(route.params.tab) : 'me'))
 </template>
 <style scoped>
 .cols { display: grid; grid-template-columns: 210px minmax(0, 640px); gap: 40px; align-items: start; }
-.menu .item { color: var(--muted); }
+.menu .item { padding-block: 8px; color: var(--muted); }
 .menu .item::after { content: none; }
 .menu .item:hover { color: var(--ink); }
 .menu .on { color: var(--accent); font-weight: 600; background: var(--hi); box-shadow: var(--rest); }

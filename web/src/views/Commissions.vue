@@ -52,13 +52,14 @@ const state = (r: any) => (r.revoked_at ? (r.paid_at ? 'reward.show_reclaim' : '
         <span v-if="!empty(r)" class="num" :class="{ muted: r.revoked_at || r.skipped_at }">{{ money(r.amount) }}</span>
         <template v-if="open(r)"><button class="btn" :class="{ bare: !empty(r) }" @click="edit(r)">{{ empty(r) ? t('commission.fill') : t('commission.edit') }}</button><button class="btn bare" :disabled="busy" @click="change(r, { skipped: true })">{{ t('commission.skip') }}</button></template>
         <button v-else-if="r.skipped_at && !r.paid_at && !r.revoked_at" class="btn bare" :disabled="busy" @click="change(r, { skipped: false })">{{ t('restore') }}</button></li></ul></section>
-    <p v-if="data && !data.length" class="panel empty">{{ t('commission.none') }}</p>
+    <div v-if="data && !data.length" class="panel empty stack none"><p>{{ t('commission.none') }}</p><p class="small">{{ t('commission.where') }}</p>
+      <div v-if="show !== 'all' || month" class="row"><button class="btn" @click="show = 'all'; month = ''">{{ t('commission.see_all') }}</button></div></div>
     <Modal v-if="e.row" slim :title="empty(e.row) ? t('commission.fill') : t('commission.edit')" @close="e.row = null">
       <form id="commission" class="stack" @submit.prevent="change(e.row, { amount: toCents(e.amount) })"><p>{{ e.row.customer_name }} · {{ t(`commission.${e.row.kind}`) }}<template v-if="e.row.goods"><br /><span class="small muted">{{ e.row.goods }}</span></template></p><label class="field"><span>{{ t('f.amount') }}</span><input v-model="e.amount" class="input" type="number" min="0" step="0.01" required /></label></form>
       <template #footer><button form="commission" class="btn main" :disabled="busy">{{ t('save') }}</button></template></Modal></div>
 </template>
 <style scoped>
-.month { width: 170px; } .total b { font-size: 20px; margin-left: 6px; }
+.none { justify-items: start; text-align: left; padding-inline: 0; } .month { width: 170px; } .total b { font-size: 20px; margin-left: 6px; }
 @media (max-width: 760px) { .panel > header { flex-wrap: wrap; } .panel > header > * { flex-basis: 100%; } }
 @media (max-width: 520px) { .item { flex-wrap: wrap; justify-content: flex-end; } .item > .grow { flex-basis: 100%; } }
 </style>

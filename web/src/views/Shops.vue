@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import DateInput from '../components/DateInput.vue'
+import Icon from '../components/Icon.vue'
 import { get } from '../api'
 import { money } from '../goods'
 import { t } from '../i18n'
@@ -24,7 +25,7 @@ const rows = computed(() => (data.value ?? []).flatMap((s) => [
 ]))
 </script>
 <template>
-  <div class="page"><div class="row between"><h1>{{ t('nav.shops') }}</h1><div class="row"><RouterLink class="btn" to="/settings/partners">{{ t('set.partners') }}</RouterLink><RouterLink class="btn" to="/commissions">{{ t('nav.commissions') }}</RouterLink></div></div>
+  <div class="page"><div class="row between"><h1>{{ t('nav.shops') }}</h1><div class="row"><RouterLink class="btn" to="/settings/partners">{{ t('set.partners') }}</RouterLink><RouterLink class="btn main" to="/commissions"><Icon name="print" />{{ t('shops.slips') }}</RouterLink></div></div>
     <div class="row between"><div class="row"><button v-for="[k, v] in [['shops.month', thisMonth], ['shops.year', year], ['shops.all', '']]" :key="k" class="btn tab" :class="{ on: period === v }" :aria-pressed="period === v" @click="period = v">{{ t(k) }}</button></div>
       <div class="row small muted">{{ t('commission.month') }}<DateInput :model-value="period.length === 7 ? period : ''" class="month" month :label="t('commission.month')" @update:model-value="period = $event" /></div></div>
     <p v-if="error" class="note bad">{{ error }}</p><p class="small muted">{{ t('shops.note') }}</p>

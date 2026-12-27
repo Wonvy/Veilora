@@ -18,7 +18,8 @@
   color-scheme: dark;
 }
 *, ::before, ::after { box-sizing: border-box; }
-html { scrollbar-width: thin; scrollbar-color: color-mix(in oklab, var(--muted) 45%, transparent) transparent; }
+/* Room for the scrollbar is always kept, so nothing moves sideways between a short and a long page. */
+html { scrollbar-gutter: stable; scrollbar-width: thin; scrollbar-color: color-mix(in oklab, var(--muted) 45%, transparent) transparent; }
 /* It behaves like a program: only what is typed can be selected. Copy buttons stand next to phone numbers and the like. */
 body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 input, textarea { -webkit-user-select: text; user-select: text; }

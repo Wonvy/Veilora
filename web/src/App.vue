@@ -8,7 +8,7 @@ import Modal from './components/Modal.vue'
 import { t } from './i18n'
 import { post } from './api'
 import { useSort } from './sort'
-import { app, asking, boot, isOwner, logoUrl, setTheme, theme, toasts } from './store'
+import { app, asking, boot, isManager, isOwner, logoUrl, setTheme, theme, toasts } from './store'
 import Tour from './components/Tour.vue'
 import ScanButton from './components/ScanButton.vue'
 import StatusBar from './components/StatusBar.vue'
@@ -27,12 +27,14 @@ const DAILY = [['/', 'home'], ['/customers', 'people'], ['/orders', 'orders', 'o
 const { order: sorted, held, shift, on: sorting, click: dropped } = useSort('nav', DAILY.map(([p]) => p))
 const groups = computed(() => [
   { name: '', items: sorted.value.map((p) => DAILY.find((x) => x[0] === p)!) },
-  { name: 'nav.insights', items: [['/board', 'board'], ['/graph', 'graph']] },
+  { name: 'nav.insights', items: [['/board', 'board'], ['/graph', 'graph'], ...(isManager() && app.partners.length ? [['/commissions', 'commissions', 'print']] : [])] },
   { name: 'nav.system', items: [['/help', 'help'], ['/settings', 'settings']] },
 ])
 const nav = computed(() => groups.value.flatMap((g) => g.items))
 const THEMES = [['light', 'sun'], ['dark', 'moon'], ['system', 'screen']] as const
-const active = (p: string) => (p === '/' ? route.path === '/' : route.path.startsWith(p))
+const active = (p: string) => (p === '/' ? route.path === '/' : route.path.startsWith(p) || (p === '/commissions' && route.path === '/shops'))
+// Another tab of the settings is still the same page: only what is beside the menu changes.
+const place = computed(() => (route.path.startsWith('/settings') ? '/settings' : route.path))
 const LISTS = ['/customers', '/orders', '/products']
 const showSearch = computed(() => route.path === '/' || LISTS.includes(route.path))
 const hint = computed(() => t(route.path === '/orders' ? 'search.orders' : route.path === '/products' ? 'search.products' : 'search.hint'))
@@ -88,9 +90,9 @@ function search() {
         <ScanButton data-tour="scan" />
         <button class="btn" data-tour="add" @click="adding = true"><Icon name="plus" /><span class="long">{{ t('customer.add') }}</span></button>
       </header>
-      <main><RouterView :key="route.path" /></main>
+      <main><RouterView :key="place" /></main>
     </div>
-    <nav class="tabs"><RouterLink v-for="[p, i, icon] in nav.filter(([p]) => !['/help', '/graph', '/board'].includes(p))" :key="p" :to="p" :data-tour="p === '/settings' ? 'help' : i" :class="{ on: active(p) }"><Icon :name="icon ?? i" /><span>{{ t(p === '/settings' ? 'nav.more' : `nav.${i}`) }}</span></RouterLink></nav>
+    <nav class="tabs"><RouterLink v-for="[p, i, icon] in nav.filter(([p]) => !['/help', '/graph', '/board', '/commissions'].includes(p))" :key="p" :to="p" :data-tour="p === '/settings' ? 'help' : i" :class="{ on: active(p) }"><Icon :name="icon ?? i" /><span>{{ t(p === '/settings' ? 'nav.more' : `nav.${i}`) }}</span></RouterLink></nav>
     <StatusBar />
     <UpdateDialog v-if="update.open && update.data?.found" />
     <Tour v-if="guiding" @done="toured" />
@@ -105,8 +107,8 @@ function search() {
 </template>
 <style scoped>
 .boot { min-height: 100dvh; display: grid; place-content: center; justify-items: center; gap: 14px; padding: 20px; }
-.shell { --status: 32px; --rest-of-menu: 690px; display: grid; grid-template: 1fr auto / var(--menu) minmax(0, 1fr); min-height: 100dvh; }
-[data-touch] .shell { --status: calc(46px + env(safe-area-inset-bottom)); --rest-of-menu: 770px; }
+.shell { --status: 32px; --rest-of-menu: 634px; display: grid; grid-template: 1fr auto / var(--menu) minmax(0, 1fr); min-height: 100dvh; }
+[data-touch] .shell { --status: calc(46px + env(safe-area-inset-bottom)); --rest-of-menu: 818px; }
 aside { position: sticky; top: 0; height: calc(100dvh - var(--status)); padding: 12px 0 0 12px; }
 .rail { height: 100%; padding: 14px; display: flex; flex-direction: column; gap: 20px; overflow-y: auto; scrollbar-width: none; border: 1px solid var(--line); border-radius: var(--r-l); background: var(--surface); --hi: var(--surface); }
 /* As wide as the menu, yet never so tall that the menu itself has no room. */
@@ -121,11 +123,11 @@ aside { position: sticky; top: 0; height: calc(100dvh - var(--status)); padding:
 .mini { max-width: 34vw; color: var(--ink); font: 600 16px/1.25 var(--display); }
 .mini:empty { display: none !important; }
 .mini img { display: block; height: 44px; max-width: 100%; object-fit: contain; border-radius: var(--r-s); }
-aside nav { display: grid; gap: 4px; }
-aside nav a { display: flex; align-items: center; gap: 11px; padding: 4px; border: 1px solid transparent; border-radius: var(--r); color: var(--muted); font-weight: 500; transition: background .18s, color .18s, box-shadow .18s; }
-.ico { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: var(--r-s); transition: background .18s, box-shadow .18s; }
+aside nav { display: grid; gap: 2px; }
+aside nav a { display: flex; align-items: center; gap: 10px; padding: 2px 4px; border: 1px solid transparent; border-radius: var(--r); color: var(--muted); font-weight: 500; transition: background .18s, color .18s, box-shadow .18s; }
+.ico { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: var(--r-s); transition: background .18s, box-shadow .18s; }
 .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.group { padding: 14px 10px 4px; color: var(--muted); font-size: 12px; }
+.group { padding: 10px 10px 2px; color: var(--muted); font-size: 12px; }
 aside nav a:hover { color: var(--ink); background: var(--bg); text-decoration: none; }
 aside nav a:active { background: var(--sunken); }
 aside nav a.on { background: var(--bg); border-color: var(--line); color: var(--ink); }
