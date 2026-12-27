@@ -7,9 +7,12 @@
   /* Headings are the same clean type as everything else, only larger, heavier and closer together. */
   --display: "Inter", system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
   --fill: #c2c0bc; --on-fill: #1a1a1a; --accent: #5f5e5c; --r-s: 9px; --r: 12px; --r-l: 20px; --r-photo: 18px; --nav: 58px;
+  /* Height of the strip the program's window needs for its own buttons. A browser has none. */
+  --cap: 0px;
   color-scheme: light;
   font: 14px/1.55 system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
 }
+:root[data-framed] { --cap: 34px; }
 [data-theme="dark"] {
   --bg: #141414; --surface: #1d1d1d; --tint: #1d1d1d; --sunken: #292929; --ink: #f2f2f2; --muted: #a6a6a6; --line: #333;
   --accent-soft: color-mix(in oklab, var(--accent) 16%, var(--surface));

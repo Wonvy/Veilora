@@ -78,8 +78,7 @@ function search() {
       <RouterLink v-else-if="named" to="/" class="brand word">{{ app.branding.name }}</RouterLink>
       <RouterLink v-else-if="isOwner()" to="/settings/brand" class="brand add"><Icon name="plus" />{{ t('brand.upload') }}</RouterLink>
       <nav v-on="sorting" @click.capture="dropped"><template v-for="g in groups" :key="g.name"><p v-if="g.name" class="group">{{ t(g.name) }}</p><RouterLink v-for="[p, i, icon] in g.items" :key="p" :to="p" :data-tour="i" :data-sort="g.name ? undefined : p" :title="g.name ? undefined : t('nav.sort')" :aria-keyshortcuts="g.name ? undefined : 'Alt+ArrowUp Alt+ArrowDown'" :class="{ on: active(p), held: held === p }" :style="held === p ? { translate: `0 ${shift}px` } : undefined"><span class="ico"><Icon :name="icon ?? i" /></span><span class="name">{{ t(`nav.${i}`) }}</span></RouterLink></template></nav>
-      <div class="foot"><RouterLink to="/settings/me" class="me"><span class="face" aria-hidden="true">{{ [...app.user.name][0] }}</span><span class="who"><b>{{ app.user.name }}</b><span>{{ t(`role.${app.user.role}`) }}</span></span></RouterLink>
-        <div class="themes" role="group" :aria-label="t('set.theme')"><button v-for="[x, icon] in THEMES" :key="x" type="button" :class="{ on: theme === x }" :aria-pressed="theme === x" :aria-label="t(`theme.${x}`)" :title="t(`theme.${x}`)" @click="setTheme(x)"><Icon :name="icon" /></button></div></div></div>
+      <div class="foot"><RouterLink to="/settings/me" class="me"><span class="face" aria-hidden="true">{{ [...app.user.name][0] }}</span><span class="who"><b>{{ app.user.name }}</b><span>{{ t(`role.${app.user.role}`) }}</span></span></RouterLink></div></div>
       <div class="edge" role="separator" aria-orientation="vertical" tabindex="0" :aria-label="t('resize')" :title="t('resize')" :aria-valuenow="side" aria-valuemin="190" aria-valuemax="380"
         @pointerdown="grab" @pointermove="drag" @lostpointercapture="resize(side)" @dblclick="resize(WIDTH)" @keydown.left.prevent="resize(side - 16)" @keydown.right.prevent="resize(side + 16)" />
     </aside>
@@ -89,6 +88,7 @@ function search() {
         <label class="search" data-tour="search"><Icon name="search" /><input v-model="q" type="search" :placeholder="hint" :aria-label="hint" autocomplete="off" @input="search" /></label>
         <ScanButton data-tour="scan" />
         <button class="btn" data-tour="add" @click="adding = true"><Icon name="plus" /><span class="long">{{ t('customer.add') }}</span></button>
+        <div class="themes" role="group" :aria-label="t('set.theme')"><button v-for="[x, icon] in THEMES" :key="x" type="button" :class="{ on: theme === x }" :aria-pressed="theme === x" :aria-label="t(`theme.${x}`)" :title="t(`theme.${x}`)" @click="setTheme(x)"><Icon :name="icon" /></button></div>
       </header>
       <main><RouterView :key="place" /></main>
     </div>
@@ -107,10 +107,10 @@ function search() {
 </template>
 <style scoped>
 .boot { min-height: 100dvh; display: grid; place-content: center; justify-items: center; gap: 14px; padding: 20px; }
-.shell { --status: 32px; --rest-of-menu: 634px; display: grid; grid-template: 1fr auto / var(--menu) minmax(0, 1fr); min-height: 100dvh; }
-[data-touch] .shell { --status: calc(46px + env(safe-area-inset-bottom)); --rest-of-menu: 818px; }
+.shell { --status: 32px; --rest-of-menu: 590px; display: grid; grid-template: 1fr auto / var(--menu) minmax(0, 1fr); min-height: 100dvh; }
+[data-touch] .shell { --status: calc(46px + env(safe-area-inset-bottom)); --rest-of-menu: 762px; }
 aside { position: sticky; top: 0; height: calc(100dvh - var(--status)); padding: 12px 0 0 12px; }
-.rail { height: 100%; padding: 14px; display: flex; flex-direction: column; gap: 20px; overflow-y: auto; scrollbar-width: none; border: 1px solid var(--line); border-radius: var(--r-l); background: var(--surface); --hi: var(--surface); }
+.rail { height: 100%; padding: 14px; display: flex; flex-direction: column; gap: 18px; overflow: hidden; border: 1px solid var(--line); border-radius: var(--r-l); background: var(--surface); --hi: var(--surface); }
 /* As wide as the menu, yet never so tall that the menu itself has no room. */
 .brand { flex: none; display: block; color: var(--ink); }
 .brand:hover, .mini:hover { text-decoration: none; }
@@ -123,7 +123,8 @@ aside { position: sticky; top: 0; height: calc(100dvh - var(--status)); padding:
 .mini { max-width: 34vw; color: var(--ink); font: 600 16px/1.25 var(--display); }
 .mini:empty { display: none !important; }
 .mini img { display: block; height: 44px; max-width: 100%; object-fit: contain; border-radius: var(--r-s); }
-aside nav { display: grid; gap: 2px; }
+/* In a low window only the menu scrolls; the logo and the account stay in sight. */
+aside nav { flex: 1; min-height: 0; display: grid; align-content: start; gap: 2px; margin: -3px; padding: 3px; overflow-y: auto; scrollbar-width: none; }
 aside nav a { display: flex; align-items: center; gap: 10px; padding: 2px 4px; border: 1px solid transparent; border-radius: var(--r); color: var(--muted); font-weight: 500; transition: background .18s, color .18s, box-shadow .18s; }
 .ico { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: var(--r-s); transition: background .18s, box-shadow .18s; }
 .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -134,14 +135,18 @@ aside nav a.on { background: var(--bg); border-color: var(--line); color: var(--
 aside nav a.held { position: relative; z-index: 1; border-color: var(--line); background: var(--surface); color: var(--ink); box-shadow: var(--lift); cursor: grabbing; transition: none; }
 [data-sort] { -webkit-touch-callout: none; user-select: none; }
 aside nav a.on .ico { background: var(--surface); box-shadow: 0 0 0 1px var(--line); }
-.foot { margin-top: auto; display: grid; gap: 6px; padding: 6px; border-radius: 16px; background: var(--bg); }
+.foot { flex: none; padding: 6px; border-radius: 16px; background: var(--bg); }
 .me { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 6px; border-radius: var(--r); color: var(--ink); } .me:hover { background: var(--surface); text-decoration: none; }
 .face { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: var(--fill); color: var(--on-fill); font-weight: 600; }
 .who { display: grid; min-width: 0; line-height: 1.3; } .who > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .who span { color: var(--muted); font-size: 12px; }
-.themes { display: grid; grid-template-columns: repeat(3, 1fr); } .themes button { display: grid; place-items: center; height: 32px; border: 0; border-radius: var(--r-s); background: none; color: var(--muted); } .themes svg { width: 17px; height: 17px; }
+.themes { flex: none; display: flex; gap: 2px; padding: 3px; border-radius: var(--r); background: var(--sunken); }
+.themes button { display: grid; place-items: center; width: 32px; height: 30px; padding: 0; border: 0; border-radius: var(--r-s); background: none; color: var(--muted); transition: background .15s, color .15s; } .themes svg { width: 16px; height: 16px; }
 .themes button:hover { color: var(--ink); } .themes .on { background: var(--surface); box-shadow: 0 0 0 1px var(--line); color: var(--ink); }
-[data-touch] .themes button { height: 44px; }
-.top { position: sticky; top: 0; z-index: 5; display: flex; gap: 12px; align-items: center; padding: 14px max(32px, calc(var(--win, 0px) + 12px)) 14px 32px; background: var(--bg); justify-content: space-between; }
+[data-touch] .themes button { width: 44px; height: 38px; }
+/* In the program's window it stands in the title strip, beside the buttons of the window. */
+[data-framed] .themes { position: absolute; top: 4px; right: calc(var(--win) + 10px); padding: 0; background: none; }
+[data-framed] .themes button, [data-framed][data-touch] .themes button { width: 32px; height: 26px; }
+.top { position: sticky; top: 0; z-index: 5; display: flex; gap: 12px; align-items: center; padding: calc(14px + var(--cap)) max(32px, calc((100% - 1160px) / 2 + 32px)) 14px; background: var(--bg); justify-content: space-between; }
 .search { flex: 1; min-width: 0; max-width: 460px; display: flex; align-items: center; gap: 8px; padding: 0 11px; border-radius: var(--r); background: var(--surface); box-shadow: var(--rest); color: var(--muted); transition: background .18s, box-shadow .18s; }
 .search:focus-within { background: var(--hi); box-shadow: var(--rest), 0 0 0 1px var(--accent); }
 .search input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; min-height: 36px; color: var(--ink); }
@@ -157,7 +162,7 @@ aside nav a.on .ico { background: var(--surface); box-shadow: 0 0 0 1px var(--li
 [data-touch] .search input { min-height: 44px; font-size: 16px; }
 [data-touch] .brand, [data-touch] .mini { min-height: 44px; }
 [data-touch] .mini { display: none; align-items: center; }
-[data-touch] .top { padding-top: max(14px, env(safe-area-inset-top)); }
+[data-touch] .top { padding-top: calc(max(14px, env(safe-area-inset-top)) + var(--cap)); }
 /* An upright tablet keeps its width for the content: the menu becomes a narrow strip of icons with names. */
 @media (min-width: 761px) and (max-width: 1100px) {
   [data-touch] .shell { --menu: 92px !important; grid-template-columns: 92px minmax(0, 1fr); }
@@ -173,8 +178,8 @@ aside nav a.on .ico { background: var(--surface); box-shadow: 0 0 0 1px var(--li
   .shell, [data-touch] .shell { --status: 0px; display: block; padding-bottom: calc(var(--nav) + env(safe-area-inset-bottom)); }
   aside, .long { display: none; }
   .mini, [data-touch] .mini { display: flex; align-items: center; }
-  .top { padding: 8px 18px; padding-top: max(8px, env(safe-area-inset-top)); gap: 10px; }
-  [data-framed] .top { padding-top: 42px; }
+  .top, [data-touch] .top { padding: calc(max(8px, env(safe-area-inset-top)) + var(--cap)) 18px 8px; gap: 10px; }
+  :root:not([data-framed]) .themes { display: none; }
   .top.plain .search { visibility: hidden; }
   .top .btn { padding: 6px 11px; }
   .search input { font-size: 16px; min-height: 40px; }

@@ -45,12 +45,12 @@ const print = () => window.print()
 </style>
 <style scoped>
 .preview { min-height: 100dvh; padding-bottom: 40px; }
-.bar { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; margin-bottom: 20px; padding: 12px max(24px, calc(var(--win, 0px) + 12px)) 12px 18px; background: var(--bg); border-bottom: 1px solid var(--line); }
+.bar { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; margin-bottom: 20px; padding: calc(12px + var(--cap)) 24px 12px 18px; background: var(--bg); border-bottom: 1px solid var(--line); }
 .bar h1 { font-size: 20px; flex: 1; } .say { margin: 0 24px; }
 .title { padding-bottom: 14px; } .title h2 { font-size: 21px; } .title p { color: var(--muted); }
 .tr { display: grid; grid-template-columns: 24px 1.1fr 1.1fr 1.15fr .8fr 1.7fr .95fr; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; } .tr > * { min-width: 0; } .tr > :last-child { text-align: right; } .tr:not(.th) > :is(:nth-child(2), :last-child) { font-weight: 600; } .tr > :first-child { color: var(--muted); }
 .th { color: var(--muted); font-size: 12px; border-color: #8a8782; }
 .total { display: flex; justify-content: space-between; align-items: baseline; padding-top: 12px; color: var(--muted); } .total b { font-size: 19px; color: var(--ink); margin-left: 6px; }
-@media (max-width: 760px) { .bar { position: static; padding: 10px 12px; } [data-framed] .bar { padding-top: 42px; } }
+@media (max-width: 760px) { .bar { position: static; padding: 10px 12px; } [data-framed] .bar { padding-top: calc(10px + var(--cap)); } }
 @media print { .preview { padding: 0; min-height: 0; } .bar, .say { display: none; } }
 </style>

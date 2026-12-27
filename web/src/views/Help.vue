@@ -35,9 +35,9 @@ const jump = (id: string) => document.getElementById(id)?.scrollIntoView({ behav
 .find { max-width: 280px; margin-left: auto; }
 .row.between { justify-content: flex-start; }
 .cols { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 40px; align-items: start; }
-.toc { position: sticky; top: 84px; display: grid; }
+.toc { position: sticky; top: calc(84px + var(--cap)); display: grid; }
 .toc .btn { justify-content: flex-start; white-space: normal; text-align: left; color: var(--muted); }
-article { max-width: 720px; scroll-margin-top: 78px; line-height: 1.75; }
+article { max-width: 720px; scroll-margin-top: calc(78px + var(--cap)); line-height: 1.75; }
 article h2 { font-size: 17px; }
 article > :not(h2) { margin-top: 8px; }
 ol, ul { padding-left: 22px; } ul { list-style: disc; }
