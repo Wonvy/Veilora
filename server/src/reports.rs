@@ -42,7 +42,7 @@ pub fn board(s: &Store, u: &User, q: &Row) -> Res {
         money.extend(sales(&[("month", y), ("show", "live")], &format!("{ORDERED} AS month,{SUMS}"), "GROUP BY 1 ORDER BY 1", p![])?);
     }
     let this = [("month", year.as_str())];
-    let staff = if u.sales() { vec![] } else {
+    let staff = if u.own_only() { vec![] } else {
         clients(&this, "c.created_by AS id,cu.name,COUNT(*) AS n,SUM(c.stage='won') AS won", "AND c.created_by IS NOT NULL GROUP BY c.created_by ORDER BY n DESC,c.created_by", p![])?
     };
     Ok(json!({

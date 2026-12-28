@@ -33,7 +33,7 @@ const count = (table: string, id: number) => store.get(`SELECT COUNT(*) AS n FRO
 
 before(async () => {
   owner = (await call('POST', '/api/setup', { username: 'boss', name: 'boss', password: PW }, '')).cookie
-  await ok('POST', '/api/users', { username: 'ann', name: 'ann', role: 'sales', password: PW })
+  await ok('POST', '/api/users', { username: 'ann', name: 'ann', role_id: 3, password: PW })
   ann = (await call('POST', '/api/login', { username: 'ann', password: PW }, '')).cookie
 })
 after(async () => { await app.close(); rmSync(dir, { recursive: true, force: true }) })

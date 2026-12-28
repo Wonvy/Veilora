@@ -11,7 +11,7 @@ import Pie from '../components/Pie.vue'
 import Paper, { type Block } from '../components/Paper.vue'
 import { money } from '../goods'
 import { date, dateTime, errorText, t, yearLabel } from '../i18n'
-import { isManager, picked, sourceName } from '../store'
+import { may, picked, sourceName } from '../store'
 const route = useRoute(), router = useRouter()
 // One client's page and the dashboard say what they want; the client list leaves its choice in `picked`.
 const ids = String(route.query.ids ?? '').split(',').map(Number).filter((n) => n > 0)
@@ -97,9 +97,9 @@ const print = () => window.print()
           <section><h3>{{ t('board.sources') }}</h3><Pie v-if="figures.sources.value.length && looks.sources === 'pie'" :items="figures.sources.value" :name="t('board.sources')" :unit="t('board.new')" /><Bars v-else-if="figures.sources.value.length" :items="figures.sources.value" :name="t('board.sources')" /><p v-else class="none">{{ t('board.none') }}</p></section>
           <section><h3>{{ t('board.stages') }}</h3><Bars v-if="figures.fresh.value" :items="figures.stages.value" :name="t('board.stages')" /><p v-else class="none">{{ t('board.none') }}</p></section></div>
         <section v-else-if="kind === 'money'" class="part"><h3>{{ t('board.money') }}<span class="key"><i />{{ figures.year.value }}<i class="was" />{{ figures.last.value }}</span></h3><Columns :items="figures.earned.value" :line="looks.money === 'line'" :show="figures.compact" :name="t('board.money')" /></section>
-        <div v-else-if="kind === 'ahead'" class="part" :class="{ even: isManager() }">
+        <div v-else-if="kind === 'ahead'" class="part" :class="{ even: may('customers.all') }">
           <section><h3>{{ t('board.weddings') }}</h3><Columns :items="figures.weddings.value" :show="figures.plain" :name="t('board.weddings')" /></section>
-          <section v-if="isManager()"><h3>{{ t('board.staff') }}</h3><Bars v-if="figures.staff.value.length" :items="figures.staff.value" :name="t('board.staff')" /><p v-else class="none">{{ t('board.none') }}</p></section></div>
+          <section v-if="may('customers.all')"><h3>{{ t('board.staff') }}</h3><Bars v-if="figures.staff.value.length" :items="figures.staff.value" :name="t('board.staff')" /><p v-else class="none">{{ t('board.none') }}</p></section></div>
 
         <div v-else-if="kind === 'cols'" class="tr th"><span /><span>{{ t('f.name') }}</span><span>{{ t('f.phone') }}</span><span>{{ t('f.wedding_date') }}</span><span>{{ t('f.source_id') }}</span><span>{{ t('f.stage') }}</span><span>{{ t('f.owner_id') }}</span></div>
         <div v-else-if="kind === 'row'" class="tr"><span class="num dim">{{ d.n }}</span><b>{{ d.name }}</b><span class="num">{{ d.phone }}</span><span class="num">{{ date(d.wedding_date) }}</span><span>{{ source(d) }}</span><span>{{ t(`stage.${d.stage}`) }}</span><span>{{ d.owner_name }}</span></div>

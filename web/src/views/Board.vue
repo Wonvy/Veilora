@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { watch } from 'vue'
+import { computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { get } from '../api'
 import { looks, useBoard } from '../board'
@@ -9,8 +9,9 @@ import Columns from '../components/Columns.vue'
 import Pie from '../components/Pie.vue'
 import Switch from '../components/Switch.vue'
 import { t, yearLabel } from '../i18n'
-import { app, isManager, sourceName, STAGES, useLoad } from '../store'
+import { app, may, sourceName, STAGES, useLoad } from '../store'
 const route = useRoute(), router = useRouter()
+const everyone = computed(() => may('customers.all'))
 const { data, error, load } = useLoad(() => get(`/api/board?year=${encodeURIComponent(String(route.query.year ?? ''))}`))
 watch(() => route.query.year, () => route.path === '/board' && load())
 
@@ -27,19 +28,19 @@ const pick = (y: string) => router.replace({ query: { year: y === thisYear.value
     <p v-if="error" class="note bad">{{ error }}</p>
     <template v-if="data">
       <div class="tiles"><RouterLink v-for="x in tiles" :key="x.name" :to="x.to" class="tile"><span class="small muted">{{ x.name }}</span><b class="num">{{ x.value }}</b><span class="small muted num">{{ x.note || '\u00a0' }}</span></RouterLink></div>
-      <p class="small muted hint">{{ t(isManager() ? 'board.hint' : 'board.hint_mine') }}</p>
+      <p class="small muted hint">{{ t(everyone ? 'board.hint' : 'board.hint_mine') }}</p>
       <div class="pair">
         <section class="panel"><header><h2>{{ t('board.monthly') }}</h2><span class="key small muted num"><i />{{ year }}<i class="was" />{{ last }}</span><Switch v-model="looks.added" :options="overTime()" :name="t('board.look')" /></header><Columns :items="added" :line="looks.added === 'line'" :show="plain" :name="t('board.monthly')" /></section>
         <section class="panel"><header><h2>{{ t('board.yearly') }}</h2></header><div class="long"><Columns :items="yearly" :show="plain" :name="t('board.yearly')" :style="{ minWidth: `${years.length * 44}px` }" /></div></section>
       </div>
       <div class="even">
-        <section class="panel"><header><h2>{{ t('board.sources') }}</h2><Switch v-model="looks.sources" class="push" :options="ofWhole()" :name="t('board.look')" /><RouterLink v-if="isManager() && app.partners.length" to="/shops" class="small">{{ t('nav.shops') }}</RouterLink><span v-else class="small muted num">{{ year }}</span></header><Pie v-if="sources.length && looks.sources === 'pie'" :items="sources" :name="t('board.sources')" :unit="t('board.new')" /><Bars v-else-if="sources.length" :items="sources" :name="t('board.sources')" /><p v-else class="empty">{{ t('board.none') }}</p></section>
+        <section class="panel"><header><h2>{{ t('board.sources') }}</h2><Switch v-model="looks.sources" class="push" :options="ofWhole()" :name="t('board.look')" /><RouterLink v-if="may('partners') && app.partners.length" to="/shops" class="small">{{ t('nav.shops') }}</RouterLink><span v-else class="small muted num">{{ year }}</span></header><Pie v-if="sources.length && looks.sources === 'pie'" :items="sources" :name="t('board.sources')" :unit="t('board.new')" /><Bars v-else-if="sources.length" :items="sources" :name="t('board.sources')" /><p v-else class="empty">{{ t('board.none') }}</p></section>
         <section class="panel"><header><h2>{{ t('board.stages') }}</h2><span class="small muted num">{{ year }}</span></header><Bars v-if="fresh" :items="stages" :name="t('board.stages')" /><p v-else class="empty">{{ t('board.none') }}</p></section>
       </div>
       <section class="panel"><header><h2>{{ t('board.money') }}</h2><span class="key small muted num"><i />{{ year }}<i class="was" />{{ last }}</span><Switch v-model="looks.money" :options="overTime()" :name="t('board.look')" /></header><Columns :items="earned" :line="looks.money === 'line'" :show="compact" :name="t('board.money')" /></section>
-      <div :class="{ even: isManager() }">
+      <div :class="{ even: everyone }">
         <section class="panel"><header><h2>{{ t('board.weddings') }}</h2></header><Columns :items="weddings" :show="plain" :name="t('board.weddings')" /></section>
-        <section v-if="isManager()" class="panel"><header><h2>{{ t('board.staff') }}</h2><span class="small muted num">{{ year }}</span></header><Bars v-if="staff.length" :items="staff" :name="t('board.staff')" /><p v-else class="empty">{{ t('board.none') }}</p></section>
+        <section v-if="everyone" class="panel"><header><h2>{{ t('board.staff') }}</h2><span class="small muted num">{{ year }}</span></header><Bars v-if="staff.length" :items="staff" :name="t('board.staff')" /><p v-else class="empty">{{ t('board.none') }}</p></section>
       </div>
     </template>
   </div>

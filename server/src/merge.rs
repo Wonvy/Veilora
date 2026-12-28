@@ -89,7 +89,8 @@ pub fn merge(s: &Store, u: &User, id: i64, body: &Value) -> Res {
 
         for sql in ["UPDATE orders SET customer_id=?1 WHERE customer_id=?2", "UPDATE appointments SET customer_id=?1 WHERE customer_id=?2",
             "UPDATE follow_ups SET customer_id=?1 WHERE customer_id=?2", "UPDATE rewards SET customer_id=?1 WHERE customer_id=?2",
-            "UPDATE rewards SET referrer_id=?1 WHERE referrer_id=?2", "UPDATE customers SET referrer_id=?1 WHERE referrer_id=?2 AND id<>?1"] {
+            "UPDATE rewards SET referrer_id=?1 WHERE referrer_id=?2", "UPDATE fittings SET customer_id=?1 WHERE customer_id=?2",
+            "UPDATE customers SET from_fitting_id=COALESCE(from_fitting_id,(SELECT from_fitting_id FROM customers WHERE id=?2)) WHERE id=?1", "UPDATE customers SET referrer_id=?1 WHERE referrer_id=?2 AND id<>?1"] {
             s.run(sql, p![id, from])?;
         }
         // If one had introduced the other, nobody is owed anything for that.

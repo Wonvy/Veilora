@@ -156,7 +156,10 @@ main > .page { animation: rise .25s ease-out; }
 .kv dd { text-align: right; overflow-wrap: anywhere; }
 .split { display: grid; grid-template-columns: 3fr 2fr; gap: 40px 64px; align-items: start; }
 @media (max-width: 900px) { .split { grid-template-columns: minmax(0, 1fr); } }
-.e-wedding { --h: 350; } .e-appointment { --h: 180; } .e-pickup { --h: 145; } .e-return { --h: 20; }
+.e-wedding { --h: 350; } .e-appointment { --h: 180; } .e-pickup { --h: 145; } .e-return { --h: 20; } .e-fitting { --h: 215; }
+/* How a fitting went, in the shop's own colors: pink tried on and left, blue only had a look. */
+:is(.f-tried, .f-left) { padding: 2px 8px; margin-left: -8px; border-radius: 7px; background: hsl(var(--h) 80% 62% / .3); } .f-tried { --h: 345; } .f-left { --h: 208; }
+:is(.f-noshow, .f-cancelled) { color: var(--muted); } .f-cancelled { text-decoration: line-through; }
 h1 a, .item a { color: var(--ink); }
 mark { color: inherit; background: hsl(44 95% 55% / .42); border-radius: 3px; box-shadow: 0 0 0 1px hsl(44 95% 55% / .42); }
 

@@ -31,7 +31,7 @@ const shopOf = async (name: string, names: string[]) => {
 }
 before(async () => {
   owner = (await call('POST', '/api/setup', { username: 'boss', name: 'boss', password: PW }, '')).cookie
-  await ok('POST', '/api/users', { username: 'ann', name: 'ann', role: 'sales', password: PW })
+  await ok('POST', '/api/users', { username: 'ann', name: 'ann', role_id: 3, password: PW })
   ann = (await call('POST', '/api/login', { username: 'ann', password: PW }, '')).cookie
   src = store.get('SELECT id FROM sources WHERE is_partner=1')!.id
 })

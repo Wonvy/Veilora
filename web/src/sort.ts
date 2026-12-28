@@ -26,7 +26,9 @@ export function useSort(store: string, keys: string[]) {
     const { key, grab } = from, el = find(key)
     if (!el) return
     const middle = y - grab + el.offsetHeight / 2
-    const to = order.value.filter((k) => k !== key).filter((k) => { const r = find(k)!.getBoundingClientRect(); return r.top + r.height / 2 < middle }).length
+    // Links this person does not have keep their place in the list, but nothing is measured against them.
+    const others = order.value.filter((k) => k !== key), next = others.find((k) => { const r = find(k)?.getBoundingClientRect(); return r && r.top + r.height / 2 >= middle })
+    const to = next ? others.indexOf(next) : others.length
     if (to !== order.value.indexOf(key)) { put(key, to); await nextTick() }
     const now = find(key)
     if (from && now) shift.value += y - grab - now.getBoundingClientRect().top
@@ -71,7 +73,9 @@ export function useSort(store: string, keys: string[]) {
       const el = (e.target as Element).closest<HTMLElement>('[data-sort]'), by = { ArrowUp: -1, ArrowDown: 1 }[e.key]
       if (!el || !by || !e.altKey) return
       e.preventDefault()
-      const to = order.value.indexOf(el.dataset.sort!) + by
+      const box = e.currentTarget as HTMLElement
+      let to = order.value.indexOf(el.dataset.sort!) + by
+      while (order.value[to] && !box.querySelector(`[data-sort="${order.value[to]}"]`)) to += by
       if (to < 0 || to >= order.value.length) return
       put(el.dataset.sort!, to)
       save()

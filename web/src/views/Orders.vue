@@ -5,7 +5,7 @@ import { get } from '../api'
 import Mark from '../components/Mark.vue'
 import { money } from '../goods'
 import { date, periodLabel, t } from '../i18n'
-import { isManager, useLoad } from '../store'
+import { may, useLoad } from '../store'
 const route = useRoute(), router = useRouter()
 const newOrder = inject<(p?: any) => void>('order')!
 const qs = () => new URLSearchParams(Object.entries(route.query).filter(([, v]) => v) as [string, string][])
@@ -21,7 +21,7 @@ const late = (o: any) => o.status === 'out' && o.return_date < data.value!.today
 </script>
 <template>
   <div class="page">
-    <div class="row between"><h1>{{ t('nav.orders') }} <span v-if="data" class="muted num total">{{ data.total }}</span></h1><div class="row"><RouterLink v-if="isManager()" class="btn" to="/rewards">{{ t('nav.rewards') }}</RouterLink><button class="btn main" @click="newOrder()">{{ t('order.add') }}</button></div></div>
+    <div class="row between"><h1>{{ t('nav.orders') }} <span v-if="data" class="muted num total">{{ data.total }}</span></h1><div class="row"><RouterLink v-if="may('rewards')" class="btn" to="/rewards">{{ t('nav.rewards') }}</RouterLink><button v-if="may('orders.edit')" class="btn main" @click="newOrder()">{{ t('order.add') }}</button></div></div>
     <div class="row between bar"><div class="tabs"><button v-for="x in TABS" :key="x.join()" class="btn tab" :class="{ on: val('status') === x[0] && val('show') === x[1] }" @click="set({ status: x[0], show: x[1] })">{{ tabName(x) }}</button></div>
       <select :value="val('sort')" class="sort" :aria-label="t('sort')" @change="set({ sort: ($event.target as HTMLSelectElement).value })"><option value="">{{ t('sort.newest') }}</option><option value="pickup">{{ t('sort.pickup') }}</option><option value="return">{{ t('sort.return') }}</option></select></div>
     <p v-if="period" class="row"><span>{{ t('orders.made_in', { period }) }}</span><button class="btn bare" @click="set({ month: '' })">{{ t('filter.clear') }}</button></p>

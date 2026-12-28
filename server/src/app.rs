@@ -4,13 +4,13 @@ use std::sync::{Mutex, MutexGuard};
 
 use serde_json::{Value, json};
 
-use crate::auth::{self, Auth, ROLES, Role, SESSION_DAYS, check_password, hash_password, verify_password};
+use crate::auth::{self, Auth, Need, PERMS, SESSION_DAYS, check_password, hash_password, verify_password};
 use crate::db::Store;
 use crate::http::{Content, Reply, Request};
 use crate::remote::Remote;
 use crate::updates::Updates;
 use crate::util::*;
-use crate::{VERSION, backup, customers, excel, goods, merge, orders, p, partners, reports};
+use crate::{VERSION, backup, customers, excel, fittings, goods, merge, orders, p, partners, photos, reports};
 
 pub const COOKIE: &str = "veilora_session";
 const COLORS: [&str; 8] = ["red", "orange", "amber", "green", "teal", "blue", "pink", "gray"];
@@ -21,12 +21,13 @@ pub struct App {
     auth: Auth,
     pub remote: Remote,
     pub updates: Updates,
+    copier: photos::Copier,
     port: u16,
 }
 
 impl App {
     pub fn new(data: &Path, port: u16, shell: bool) -> Res<Self> {
-        Ok(App { store: Mutex::new(Store::new(data)?), auth: Auth::default(), remote: Remote::new(data, port), updates: Updates::new(shell), port })
+        Ok(App { store: Mutex::new(Store::new(data)?), auth: Auth::default(), remote: Remote::new(data, port), updates: Updates::new(shell), copier: Default::default(), port })
     }
     /// The database, one user at a time. A crash while it was held has already been undone by the transaction.
     pub fn db(&self) -> MutexGuard<'_, Store> {
@@ -36,7 +37,7 @@ impl App {
     pub fn tick(&self) {
         let due = {
             let s = self.db();
-            if let Err(e) = backup::tick(&s) {
+            if let Err(e) = backup::tick(&s).and_then(|made| if made { self.copier.start(&s) } else { Ok(()) }) {
                 eprintln!("backup: {}", e.cause);
             }
             self.updates.due(&s).unwrap_or(false)
@@ -51,9 +52,11 @@ impl App {
         let _ = self.db().close();
         std::process::exit(0)
     }
-    #[doc(hidden)]
     pub fn backup_now(&self) -> Res {
-        backup::create(&self.db(), "")
+        let s = self.db();
+        let r = backup::create(&s, "")?;
+        self.copier.start(&s)?;
+        Ok(r)
     }
 }
 
@@ -61,20 +64,21 @@ type Run = fn(&App, &Request) -> Res<Reply>;
 pub struct Route {
     pub method: &'static str,
     pub path: &'static str,
-    /// The least a user must be. None is open to everyone on the network.
-    pub role: Option<Role>,
+    pub need: Need,
     /// Most bytes that may be sent.
     pub limit: usize,
     pub run: Run,
 }
 const MB: usize = 1024 * 1024;
-const fn route(method: &'static str, path: &'static str, role: Option<Role>, run: Run) -> Route {
-    Route { method, path, role, limit: 12 * MB, run }
+const fn route(method: &'static str, path: &'static str, need: Need, run: Run) -> Route {
+    Route { method, path, need, limit: 12 * MB, run }
 }
-const OPEN: Option<Role> = None;
-const SALES: Option<Role> = Some(Role::Sales);
-const MANAGER: Option<Role> = Some(Role::Manager);
-const OWNER: Option<Role> = Some(Role::Owner);
+const OPEN: Need = Need::Open;
+const SIGNED_IN: Need = Need::SignedIn;
+const OWNER: Need = Need::Owner;
+const fn may(perm: &'static str) -> Need {
+    Need::May(perm)
+}
 
 fn ok(_: ()) -> Reply {
     json!({ "ok": true }).into()
@@ -92,11 +96,18 @@ pub static ROUTES: &[Route] = &[
         auth::logout(&a.db(), &r.token)?;
         Ok(ok(()).header("Set-Cookie", format!("{COOKIE}=; Max-Age=0; Path=/; HttpOnly; SameSite=Strict")))
     }),
-    route("POST", "/api/me/password", SALES, change_password),
-    route("POST", "/api/me/toured", SALES, |a, r| a.db().set_toured(r.me()?.id).map(ok)),
+    route("POST", "/api/me/password", SIGNED_IN, change_password),
+    route("POST", "/api/me/toured", SIGNED_IN, |a, r| a.db().set_toured(r.me()?.id).map(ok)),
+    route("PUT", "/api/me/avatar", SIGNED_IN, |a, r| set_avatar(&a.db(), r.me()?.id, r)),
+    route("DELETE", "/api/me/avatar", SIGNED_IN, |a, r| drop_avatar(&a.db(), r.me()?.id)),
+    route("GET", "/api/avatars/:id", SIGNED_IN, |a, r| {
+        let (mime, data) = a.db().blob("SELECT mime,data FROM avatars WHERE user_id=?", p![r.id()?])?.ok_or_else(not_found)?;
+        // The address changes together with the picture.
+        Ok(Reply::new(&mime, data).header("Cache-Control", "private, max-age=2592000".into()))
+    }),
     // ---- users ----
     route("GET", "/api/users", OWNER, |a, _| {
-        Ok(json!(a.db().all("SELECT id,username,name,role,active,created_at,(SELECT COUNT(*) FROM sessions s WHERE s.user_id=users.id AND expires_at>?) AS devices FROM users ORDER BY active DESC,id", p![now()])?).into())
+        Ok(json!(a.db().all("SELECT id,username,name,role_id,active,created_at,(SELECT COUNT(*) FROM sessions s WHERE s.user_id=users.id AND expires_at>?) AS devices FROM users ORDER BY active DESC,id", p![now()])?).into())
     }),
     route("POST", "/api/users", OWNER, create_user),
     route("PATCH", "/api/users/:id", OWNER, update_user),
@@ -105,13 +116,37 @@ pub static ROUTES: &[Route] = &[
         auth::kick(&s, r.id()?, &r.token)?;
         s.audit(Some(r.me()?.id), "user.kick", r.param("id")).map(ok)
     }),
+    route("PUT", "/api/users/:id/avatar", OWNER, |a, r| set_avatar(&a.db(), r.id()?, r)),
+    route("DELETE", "/api/users/:id/avatar", OWNER, |a, r| drop_avatar(&a.db(), r.id()?)),
+    // ---- positions ----
+    route("GET", "/api/roles", OWNER, |a, _| {
+        let mut items = a.db().all("SELECT id,code,name,perms,(SELECT COUNT(*) FROM users u WHERE u.role_id=roles.id) AS users FROM roles ORDER BY id", p![])?;
+        for x in &mut items {
+            let perms = serde_json::from_str(x.s("perms"))?;
+            x.insert("perms".into(), perms);
+        }
+        let perms: Vec<Value> = PERMS.iter().map(|(key, _)| json!({ "key": key, "needs": auth::complete(&[key]) })).collect();
+        Ok(json!({ "items": items, "perms": perms }).into())
+    }),
+    route("POST", "/api/roles", OWNER, |a, r| save_role(a, r, None)),
+    route("PATCH", "/api/roles/:id", OWNER, |a, r| save_role(a, r, Some(r.id()?))),
+    route("DELETE", "/api/roles/:id", OWNER, |a, r| {
+        let s = a.db();
+        let old = role(&s, r.id()?)?;
+        let n = s.number("SELECT COUNT(*) FROM users WHERE role_id=?", p![old.i("id")])?;
+        if n > 0 {
+            return Err(fail("role_in_use").status(409).with(json!({ "n": n })));
+        }
+        s.run("DELETE FROM roles WHERE id=?", p![old.i("id")])?;
+        s.audit(Some(r.me()?.id), "role.delete", old.s("name")).map(ok)
+    }),
     // ---- sources and labels ----
-    route("POST", "/api/sources", MANAGER, |a, r| {
+    route("POST", "/api/sources", may("lists"), |a, r| {
         let b = obj(&r.body)?;
         let id = a.db().insert("INSERT INTO sources (name,is_referral,sort) VALUES (?,?,50)", p![required(b, "name", 30)?, b.truthy("is_referral")])?;
         Ok(json!({ "id": id }).into())
     }),
-    route("PATCH", "/api/sources/:id", MANAGER, |a, r| {
+    route("PATCH", "/api/sources/:id", may("lists"), |a, r| {
         let (b, db) = (obj(&r.body)?, a.db());
         let s = db.get("SELECT * FROM sources WHERE id=?", p![r.id()?])?.ok_or_else(not_found)?;
         let b = merged(&s, b);
@@ -121,7 +156,7 @@ pub static ROUTES: &[Route] = &[
         db.run("UPDATE sources SET name=?,code=?,active=? WHERE id=?", p![name, code, b.truthy("active"), s.i("id")])?;
         Ok(ok(()))
     }),
-    route("DELETE", "/api/sources/:id", MANAGER, |a, r| {
+    route("DELETE", "/api/sources/:id", may("lists"), |a, r| {
         let (id, db) = (r.id()?, a.db());
         // Deleted clients count too, because they can be restored.
         let n = db.number("SELECT COUNT(*) FROM customers WHERE source_id=?", p![id])?;
@@ -130,117 +165,158 @@ pub static ROUTES: &[Route] = &[
         }
         if db.run("DELETE FROM sources WHERE id=? AND is_referral=0 AND is_partner=0", p![id])? == 0 { Err(not_found()) } else { Ok(ok(())) }
     }),
-    route("POST", "/api/labels", MANAGER, |a, r| {
+    route("POST", "/api/labels", may("lists"), |a, r| {
         let b = obj(&r.body)?;
         let id = a.db().insert("INSERT INTO labels (kind,name,color) VALUES (?,?,?)", p![one_of(b.at("kind"), &["category", "tag"], "kind")?, required(b, "name", 20)?, one_of(b.at("color"), &COLORS, "color")?])?;
         Ok(json!({ "id": id }).into())
     }),
-    route("PATCH", "/api/labels/:id", MANAGER, |a, r| {
+    route("PATCH", "/api/labels/:id", may("lists"), |a, r| {
         let b = obj(&r.body)?;
         let n = a.db().run("UPDATE labels SET name=?,color=? WHERE id=?", p![required(b, "name", 20)?, one_of(b.at("color"), &COLORS, "color")?, r.id()?])?;
         if n == 0 { Err(not_found()) } else { Ok(ok(())) }
     }),
-    route("DELETE", "/api/labels/:id", MANAGER, |a, r| {
+    route("DELETE", "/api/labels/:id", may("lists"), |a, r| {
         a.db().run("DELETE FROM labels WHERE id=?", p![r.id()?])?;
         Ok(ok(()))
     }),
     // ---- partner shops ----
-    route("POST", "/api/partners", MANAGER, |a, r| Ok(partners::save(&a.db(), r.me()?, None, &r.body)?.into())),
-    route("PATCH", "/api/partners/:id", MANAGER, |a, r| Ok(partners::save(&a.db(), r.me()?, Some(r.id()?), &r.body)?.into())),
-    route("DELETE", "/api/partners/:id", MANAGER, |a, r| partners::remove(&a.db(), r.id()?).map(ok)),
-    route("POST", "/api/partners/:id/staff", MANAGER, |a, r| Ok(partners::add_staff(&a.db(), r.id()?, &r.body)?.into())),
-    route("PATCH", "/api/partner-staff/:id", MANAGER, |a, r| partners::save_staff(&a.db(), r.id()?, &r.body).map(ok)),
-    route("DELETE", "/api/partner-staff/:id", MANAGER, |a, r| partners::remove_staff(&a.db(), r.id()?).map(ok)),
-    route("GET", "/api/partners/report", MANAGER, |a, r| Ok(partners::report(&a.db(), r.me()?, &r.query)?.into())),
-    route("GET", "/api/commissions", MANAGER, |a, r| Ok(json!(partners::commissions(&a.db(), &r.query)?).into())),
-    route("GET", "/api/commissions/export", MANAGER, |a, r| {
+    route("POST", "/api/partners", may("partners"), |a, r| Ok(partners::save(&a.db(), r.me()?, None, &r.body)?.into())),
+    route("PATCH", "/api/partners/:id", may("partners"), |a, r| Ok(partners::save(&a.db(), r.me()?, Some(r.id()?), &r.body)?.into())),
+    route("DELETE", "/api/partners/:id", may("partners"), |a, r| partners::remove(&a.db(), r.id()?).map(ok)),
+    route("POST", "/api/partners/:id/staff", may("partners"), |a, r| Ok(partners::add_staff(&a.db(), r.id()?, &r.body)?.into())),
+    route("PATCH", "/api/partner-staff/:id", may("partners"), |a, r| partners::save_staff(&a.db(), r.id()?, &r.body).map(ok)),
+    route("DELETE", "/api/partner-staff/:id", may("partners"), |a, r| partners::remove_staff(&a.db(), r.id()?).map(ok)),
+    route("GET", "/api/partners/report", may("partners"), |a, r| Ok(partners::report(&a.db(), r.me()?, &r.query)?.into())),
+    route("GET", "/api/commissions", may("partners"), |a, r| Ok(json!(partners::commissions(&a.db(), &r.query)?).into())),
+    route("GET", "/api/commissions/export", may("partners"), |a, r| {
         let s = a.db();
         s.audit(Some(r.me()?.id), "commission.export", r.query.s("month"))?;
         Ok(file(&format!("veilora-commissions-{}.xlsx", today()), XLSX, excel::commission_file(&s, &r.query)?))
     }),
-    route("POST", "/api/commissions/pay", MANAGER, |a, r| partners::pay(&a.db(), r.me()?, &r.body).map(ok)),
-    route("PATCH", "/api/commissions/:id", MANAGER, |a, r| partners::edit(&a.db(), r.me()?, r.id()?, &r.body).map(ok)),
+    route("POST", "/api/commissions/pay", may("partners"), |a, r| partners::pay(&a.db(), r.me()?, &r.body).map(ok)),
+    route("PATCH", "/api/commissions/:id", may("partners"), |a, r| partners::edit(&a.db(), r.me()?, r.id()?, &r.body).map(ok)),
+    // ---- fittings ----
+    route("GET", "/api/fittings", may("fittings.view"), |a, r| Ok(fittings::list(&a.db(), r.me()?, &r.query)?.into())),
+    route("GET", "/api/fittings/mine", may("fittings.view"), |a, r| Ok(fittings::agenda(&a.db(), r.me()?)?.into())),
+    route("GET", "/api/fittings/before", may("fittings.edit"), |a, r| Ok(fittings::before(&a.db(), &r.query)?.into())),
+    route("POST", "/api/fittings", may("fittings.edit"), |a, r| Ok(fittings::save(&a.db(), r.me()?, None, &r.body)?.into())),
+    route("GET", "/api/fittings/:id", may("fittings.view"), |a, r| Ok(fittings::detail(&a.db(), r.me()?, r.id()?)?.into())),
+    route("PATCH", "/api/fittings/:id/sizes", may("fittings.body"), |a, r| fittings::set_sizes(&a.db(), r.me()?, r.id()?, &r.body).map(ok)),
+    route("POST", "/api/fittings/:id/photos", may("fittings.photos"), |a, r| photos::add(&a.db(), r.me()?, r.id()?, &r.body).map(ok)),
+    route("GET", "/api/fittings/photos/:id", may("fittings.photos"), |a, r| {
+        let (mime, path) = photos::path(&a.db(), r.me()?, r.id()?, r.query.s("size") == "full")?;
+        let mut reply = Reply::new(&mime, vec![]);
+        reply.content = Content::File(path);
+        Ok(reply)
+    }),
+    route("DELETE", "/api/fittings/photos/:id", may("fittings.photos"), |a, r| photos::remove(&a.db(), r.me()?, r.id()?).map(ok)),
+    route("PATCH", "/api/fittings/:id", may("fittings.edit"), |a, r| Ok(fittings::save(&a.db(), r.me()?, Some(r.id()?), &r.body)?.into())),
+    route("DELETE", "/api/fittings/:id", may("fittings.delete"), |a, r| fittings::remove(&a.db(), r.me()?, r.id()?).map(ok)),
+    route("POST", "/api/fittings/:id/seen", may("fittings.view"), |a, r| fittings::see(&a.db(), r.me()?, r.id()?).map(ok)),
+    route("POST", "/api/fittings/import", may("fittings.turns"), |a, r| {
+        let lines = excel::read_fittings(sent_file(r)?)?;
+        Ok(fittings::import(&a.db(), r.me()?, &lines, r.query.s("go").is_empty())?.into())
+    }),
+    route("GET", "/api/fittings/export", may("fittings.all"), |a, r| {
+        let (s, u, month) = (a.db(), r.me()?, period(&r.query, "month")?);
+        s.audit(Some(u.id), "fitting.export", &month)?;
+        Ok(file(&format!("veilora-fittings-{}.xlsx", if month.is_empty() { today() } else { month.clone() }), XLSX, excel::fitting_file(fittings::export_rows(&s, u, &month)?)?))
+    }),
+    route("GET", "/api/turns", may("fittings.view"), |a, r| {
+        let date = date_of(&r.query, "date")?.unwrap_or_else(today);
+        let time = fittings::read_time(&text(&r.query, "time", 20)?).unwrap_or_default();
+        let s = a.db();
+        Ok(json!({ "turns": fittings::queue(&s, &date, &time, id_of(&r.query, "except")?.unwrap_or(0))?, "people": fittings::people(&s)? }).into())
+    }),
+    route("PUT", "/api/turns", may("fittings.turns"), |a, r| fittings::set_turns(&a.db(), r.me()?, &r.body).map(ok)),
+    route("PUT", "/api/turns/off", may("fittings.turns"), |a, r| fittings::set_off(&a.db(), &r.body).map(ok)),
     // ---- customers ----
-    route("GET", "/api/home", SALES, |a, r| {
+    route("GET", "/api/home", may("customers.view"), |a, r| {
         let (s, u) = (a.db(), r.me()?);
         let mut h = customers::home(&s, u)?;
         h.insert("tasks".into(), json!(orders::tasks(&s, u)?));
         Ok(json!(h).into())
     }),
-    route("GET", "/api/calendar", SALES, |a, r| {
+    route("GET", "/api/calendar", Need::Any("customers.view", "fittings.view"), |a, r| {
         let (s, u) = (a.db(), r.me()?);
         let (from, to) = (date_of(&r.query, "from")?, date_of(&r.query, "to")?);
         let (Some(from), Some(to)) = (from, to) else { return Err(fail("invalid_input")) };
         if add_days(&from, 62) < to {
             return Err(fail("invalid_input"));
         }
-        let mut events = orders::calendar(&s, u, &from, &to)?;
-        events.extend(customers::calendar(&s, u, &from, &to)?);
+        let mut events = vec![];
+        if u.may("fittings.view") {
+            events.extend(fittings::calendar(&s, u, &from, &to)?);
+        }
+        if u.may("customers.view") {
+            events.extend(orders::calendar(&s, u, &from, &to)?);
+            events.extend(customers::calendar(&s, u, &from, &to)?);
+        }
         Ok(json!({ "today": today(), "events": events }).into())
     }),
-    route("GET", "/api/board", SALES, |a, r| Ok(reports::board(&a.db(), r.me()?, &r.query)?.into())),
-    route("GET", "/api/graph", SALES, |a, r| Ok(customers::graph(&a.db(), r.me()?, id_of(&r.query, "focus")?)?.into())),
-    route("GET", "/api/customers", SALES, |a, r| Ok(customers::list(&a.db(), r.me()?, &r.query)?.into())),
-    route("GET", "/api/customers/ids", SALES, |a, r| Ok(customers::ids(&a.db(), r.me()?, &r.query)?.into())),
-    route("POST", "/api/customers/print", SALES, |a, r| Ok(customers::printout(&a.db(), r.me()?, &r.body)?.into())),
-    route("GET", "/api/customers/lookup", SALES, |a, r| Ok(customers::lookup(&a.db(), r.me()?, &r.query)?.into())),
-    route("POST", "/api/customers", SALES, |a, r| Ok(customers::create(&a.db(), r.me()?, &r.body)?.into())),
-    route("POST", "/api/customers/similar", SALES, |a, r| Ok(customers::similar(&a.db(), r.me()?, &r.body)?.into())),
-    route("POST", "/api/customers/:id/merge", MANAGER, |a, r| Ok(merge::merge(&a.db(), r.me()?, r.id()?, &r.body)?.into())),
-    route("GET", "/api/duplicates", MANAGER, |a, _| Ok(merge::pairs(&a.db())?.into())),
-    route("POST", "/api/duplicates/dismiss", MANAGER, |a, r| merge::dismiss(&a.db(), &r.body).map(ok)),
-    route("GET", "/api/customers/:id", SALES, |a, r| {
+    route("GET", "/api/board", may("board"), |a, r| Ok(reports::board(&a.db(), r.me()?, &r.query)?.into())),
+    route("GET", "/api/graph", may("customers.view"), |a, r| Ok(customers::graph(&a.db(), r.me()?, id_of(&r.query, "focus")?)?.into())),
+    route("GET", "/api/customers", may("customers.view"), |a, r| Ok(customers::list(&a.db(), r.me()?, &r.query)?.into())),
+    route("GET", "/api/customers/ids", may("customers.view"), |a, r| Ok(customers::ids(&a.db(), r.me()?, &r.query)?.into())),
+    route("POST", "/api/customers/print", may("customers.view"), |a, r| Ok(customers::printout(&a.db(), r.me()?, &r.body)?.into())),
+    route("GET", "/api/customers/lookup", may("customers.view"), |a, r| Ok(customers::lookup(&a.db(), r.me()?, &r.query)?.into())),
+    route("POST", "/api/customers", may("customers.edit"), |a, r| Ok(customers::create(&a.db(), r.me()?, &r.body)?.into())),
+    route("POST", "/api/customers/similar", may("customers.edit"), |a, r| Ok(customers::similar(&a.db(), r.me()?, &r.body)?.into())),
+    route("POST", "/api/customers/:id/merge", may("customers.merge"), |a, r| Ok(merge::merge(&a.db(), r.me()?, r.id()?, &r.body)?.into())),
+    route("GET", "/api/duplicates", may("customers.merge"), |a, _| Ok(merge::pairs(&a.db())?.into())),
+    route("POST", "/api/duplicates/dismiss", may("customers.merge"), |a, r| merge::dismiss(&a.db(), &r.body).map(ok)),
+    route("GET", "/api/customers/:id", may("customers.view"), |a, r| {
         let s = a.db();
-        Ok(json!(merged(&customers::detail(&s, r.me()?, r.id()?)?, &orders::for_customer(&s, r.id()?)?)).into())
+        Ok(json!(merged(&customers::detail(&s, r.me()?, r.id()?)?, &orders::for_customer(&s, r.me()?, r.id()?)?)).into())
     }),
-    route("PATCH", "/api/customers/:id", SALES, |a, r| Ok(customers::update(&a.db(), r.me()?, r.id()?, &r.body)?.into())),
-    route("DELETE", "/api/customers/:id", MANAGER, |a, r| customers::remove(&a.db(), r.me()?, r.id()?, true).map(ok)),
-    route("POST", "/api/customers/:id/restore", MANAGER, |a, r| customers::remove(&a.db(), r.me()?, r.id()?, false).map(ok)),
-    route("POST", "/api/customers/:id/reveal", SALES, |a, r| Ok(customers::reveal(&a.db(), r.me()?, r.id()?)?.into())),
-    route("POST", "/api/customers/:id/relations", SALES, |a, r| customers::relate(&a.db(), r.me()?, r.id()?, &r.body).map(ok)),
-    route("DELETE", "/api/relations/:id", SALES, |a, r| customers::unrelate(&a.db(), r.me()?, r.id()?).map(ok)),
+    route("PATCH", "/api/customers/:id", may("customers.edit"), |a, r| Ok(customers::update(&a.db(), r.me()?, r.id()?, &r.body)?.into())),
+    route("DELETE", "/api/customers/:id", may("customers.delete"), |a, r| customers::remove(&a.db(), r.me()?, r.id()?, true).map(ok)),
+    route("POST", "/api/customers/:id/restore", may("customers.delete"), |a, r| customers::remove(&a.db(), r.me()?, r.id()?, false).map(ok)),
+    route("POST", "/api/customers/:id/reveal", may("customers.phone"), |a, r| Ok(customers::reveal(&a.db(), r.me()?, r.id()?)?.into())),
+    route("POST", "/api/customers/:id/relations", may("customers.edit"), |a, r| customers::relate(&a.db(), r.me()?, r.id()?, &r.body).map(ok)),
+    route("DELETE", "/api/relations/:id", may("customers.edit"), |a, r| customers::unrelate(&a.db(), r.me()?, r.id()?).map(ok)),
     // ---- products ----
-    route("GET", "/api/products", SALES, |a, r| Ok(goods::list(&a.db(), r.me()?, &r.query)?.into())),
-    route("POST", "/api/products", MANAGER, |a, r| Ok(goods::create(&a.db(), r.me()?, &r.body)?.into())),
-    route("GET", "/api/products/:id", SALES, |a, r| Ok(goods::detail(&a.db(), r.me()?, r.id()?)?.into())),
-    route("PATCH", "/api/products/:id", MANAGER, |a, r| Ok(goods::update(&a.db(), r.me()?, r.id()?, &r.body)?.into())),
-    route("POST", "/api/products/:id/stock", MANAGER, |a, r| goods::adjust(&a.db(), r.me()?, r.id()?, &r.body).map(ok)),
-    route("POST", "/api/products/:id/photos", MANAGER, |a, r| goods::add_photo(&a.db(), r.id()?, &r.body).map(ok)),
-    route("POST", "/api/photos/:id/cover", MANAGER, |a, r| goods::cover_photo(&a.db(), r.id()?).map(ok)),
-    route("DELETE", "/api/photos/:id", MANAGER, |a, r| goods::remove_photo(&a.db(), r.id()?).map(ok)),
-    route("GET", "/api/photos/:id", SALES, |a, r| {
+    route("GET", "/api/products", may("products.view"), |a, r| Ok(goods::list(&a.db(), r.me()?, &r.query)?.into())),
+    route("POST", "/api/products", may("products.edit"), |a, r| Ok(goods::create(&a.db(), r.me()?, &r.body)?.into())),
+    route("GET", "/api/products/:id", may("products.view"), |a, r| Ok(goods::detail(&a.db(), r.me()?, r.id()?)?.into())),
+    route("PATCH", "/api/products/:id", may("products.edit"), |a, r| Ok(goods::update(&a.db(), r.me()?, r.id()?, &r.body)?.into())),
+    route("POST", "/api/products/:id/stock", may("products.edit"), |a, r| goods::adjust(&a.db(), r.me()?, r.id()?, &r.body).map(ok)),
+    route("POST", "/api/products/:id/photos", may("products.edit"), |a, r| goods::add_photo(&a.db(), r.id()?, &r.body).map(ok)),
+    route("POST", "/api/photos/:id/cover", may("products.edit"), |a, r| goods::cover_photo(&a.db(), r.id()?).map(ok)),
+    route("DELETE", "/api/photos/:id", may("products.edit"), |a, r| goods::remove_photo(&a.db(), r.id()?).map(ok)),
+    route("GET", "/api/photos/:id", may("products.view"), |a, r| {
         let col = if r.query.s("size") == "full" { "full" } else { "thumb" };
         let (mime, data) = a.db().blob(&format!("SELECT mime,{col} FROM photos WHERE id=?"), p![r.id()?])?.ok_or_else(not_found)?;
         Ok(Reply::new(&mime, data).header("Cache-Control", "private, max-age=86400".into()))
     }),
     // ---- orders ----
-    route("GET", "/api/orders", SALES, |a, r| Ok(orders::list(&a.db(), r.me()?, &r.query)?.into())),
-    route("POST", "/api/orders", SALES, |a, r| Ok(orders::create(&a.db(), r.me()?, &r.body)?.into())),
-    route("GET", "/api/orders/:id", SALES, |a, r| Ok(orders::detail(&a.db(), r.me()?, r.id()?)?.into())),
-    route("PATCH", "/api/orders/:id", SALES, |a, r| Ok(orders::update(&a.db(), r.me()?, r.id()?, &r.body)?.into())),
-    route("POST", "/api/orders/:id/handover", SALES, |a, r| Ok(orders::handover(&a.db(), r.me()?, r.id()?, &r.body)?.into())),
-    route("POST", "/api/orders/:id/extend", SALES, |a, r| Ok(orders::extend(&a.db(), r.me()?, r.id()?, &r.body)?.into())),
-    route("POST", "/api/orders/:id/return", SALES, |a, r| Ok(orders::take_back(&a.db(), r.me()?, r.id()?, &r.body)?.into())),
-    route("POST", "/api/orders/:id/payments", SALES, |a, r| Ok(orders::pay(&a.db(), r.me()?, r.id()?, &r.body)?.into())),
-    route("POST", "/api/orders/:id/charges", SALES, |a, r| Ok(orders::charge(&a.db(), r.me()?, r.id()?, &r.body)?.into())),
-    route("POST", "/api/orders/:id/cancel", SALES, |a, r| Ok(orders::cancel(&a.db(), r.me()?, r.id()?, &r.body)?.into())),
-    route("POST", "/api/orders/:id/items/:item/refund", MANAGER, |a, r| Ok(orders::refund_item(&a.db(), r.me()?, r.id()?, r.param("item").parse().unwrap_or(0))?.into())),
-    route("POST", "/api/payments/:id/void", MANAGER, |a, r| Ok(orders::void_entry(&a.db(), r.me()?, "payments", r.id()?)?.into())),
-    route("POST", "/api/charges/:id/void", MANAGER, |a, r| Ok(orders::void_entry(&a.db(), r.me()?, "charges", r.id()?)?.into())),
-    route("POST", "/api/appointments", SALES, |a, r| orders::appoint(&a.db(), r.me()?, &r.body, None).map(ok)),
-    route("PATCH", "/api/appointments/:id", SALES, |a, r| orders::appoint(&a.db(), r.me()?, &r.body, Some(r.id()?)).map(ok)),
-    route("GET", "/api/rewards", MANAGER, |a, r| Ok(orders::rewards(&a.db(), &r.query)?.into())),
-    route("POST", "/api/rewards/:id/pay", MANAGER, |a, r| orders::pay_reward(&a.db(), r.me()?, r.id()?).map(ok)),
-    route("GET", "/api/rental", SALES, |a, _| Ok(json!(goods::rules(&a.db())?).into())),
+    route("GET", "/api/orders", may("orders.view"), |a, r| Ok(orders::list(&a.db(), r.me()?, &r.query)?.into())),
+    route("POST", "/api/orders", may("orders.edit"), |a, r| Ok(orders::create(&a.db(), r.me()?, &r.body)?.into())),
+    route("GET", "/api/orders/:id", may("orders.view"), |a, r| Ok(orders::detail(&a.db(), r.me()?, r.id()?)?.into())),
+    route("PATCH", "/api/orders/:id", may("orders.edit"), |a, r| Ok(orders::update(&a.db(), r.me()?, r.id()?, &r.body)?.into())),
+    route("POST", "/api/orders/:id/handover", may("orders.edit"), |a, r| Ok(orders::handover(&a.db(), r.me()?, r.id()?, &r.body)?.into())),
+    route("POST", "/api/orders/:id/extend", may("orders.edit"), |a, r| Ok(orders::extend(&a.db(), r.me()?, r.id()?, &r.body)?.into())),
+    route("POST", "/api/orders/:id/return", may("orders.edit"), |a, r| Ok(orders::take_back(&a.db(), r.me()?, r.id()?, &r.body)?.into())),
+    route("POST", "/api/orders/:id/payments", may("orders.edit"), |a, r| Ok(orders::pay(&a.db(), r.me()?, r.id()?, &r.body)?.into())),
+    route("POST", "/api/orders/:id/charges", may("orders.edit"), |a, r| Ok(orders::charge(&a.db(), r.me()?, r.id()?, &r.body)?.into())),
+    route("POST", "/api/orders/:id/cancel", may("orders.edit"), |a, r| Ok(orders::cancel(&a.db(), r.me()?, r.id()?, &r.body)?.into())),
+    route("POST", "/api/orders/:id/items/:item/refund", may("orders.refund"), |a, r| Ok(orders::refund_item(&a.db(), r.me()?, r.id()?, r.param("item").parse().unwrap_or(0))?.into())),
+    route("POST", "/api/payments/:id/void", may("orders.refund"), |a, r| Ok(orders::void_entry(&a.db(), r.me()?, "payments", r.id()?)?.into())),
+    route("POST", "/api/charges/:id/void", may("orders.refund"), |a, r| Ok(orders::void_entry(&a.db(), r.me()?, "charges", r.id()?)?.into())),
+    route("POST", "/api/appointments", may("customers.edit"), |a, r| orders::appoint(&a.db(), r.me()?, &r.body, None).map(ok)),
+    route("PATCH", "/api/appointments/:id", may("customers.edit"), |a, r| orders::appoint(&a.db(), r.me()?, &r.body, Some(r.id()?)).map(ok)),
+    route("GET", "/api/rewards", may("rewards"), |a, r| Ok(orders::rewards(&a.db(), &r.query)?.into())),
+    route("POST", "/api/rewards/:id/pay", may("rewards"), |a, r| orders::pay_reward(&a.db(), r.me()?, r.id()?).map(ok)),
+    route("GET", "/api/rental", may("orders.view"), |a, _| Ok(json!(goods::rules(&a.db())?).into())),
     route("PUT", "/api/rental", OWNER, |a, r| orders::set_rules(&a.db(), &r.body).map(ok)),
     // ---- import and export ----
-    route("GET", "/api/import/template", MANAGER, |_, _| Ok(file("veilora-template.xlsx", XLSX, excel::template()?))),
-    route("POST", "/api/import/read", MANAGER, |_, r| Ok(excel::read_sheet(sent_file(r)?)?.into())),
-    route("POST", "/api/import/run", MANAGER, |a, r| Ok(excel::import_rows(&a.db(), r.me()?, &r.body)?.into())),
-    route("GET", "/api/export", MANAGER, |a, r| {
-        let s = a.db();
-        s.audit(Some(r.me()?.id), "export", "")?;
-        Ok(file(&format!("veilora-customers-{}.xlsx", today()), XLSX, excel::workbook(&s)?))
+    route("GET", "/api/import/template", may("import"), |_, _| Ok(file("veilora-template.xlsx", XLSX, excel::template()?))),
+    route("POST", "/api/import/read", may("import"), |_, r| Ok(excel::read_sheet(sent_file(r)?)?.into())),
+    route("POST", "/api/import/run", may("import"), |a, r| Ok(excel::import_rows(&a.db(), r.me()?, &r.body)?.into())),
+    route("GET", "/api/export", may("export"), |a, r| {
+        let (s, u) = (a.db(), r.me()?);
+        s.audit(Some(u.id), "export", "")?;
+        Ok(file(&format!("veilora-customers-{}.xlsx", today()), XLSX, excel::workbook(&s, u.may("fittings.all") && u.may("fittings.phone"))?))
     }),
     // ---- branding ----
     route("PUT", "/api/branding", OWNER, |a, r| {
@@ -306,7 +382,7 @@ pub static ROUTES: &[Route] = &[
     // ---- system ----
     route("GET", "/api/settings", OWNER, |a, _| Ok(json!({ "mask_phone": a.db().setting("mask_phone")? == true }).into())),
     route("PUT", "/api/settings", OWNER, |a, r| a.db().set_setting("mask_phone", &obj(&r.body)?.is_true("mask_phone").into()).map(ok)),
-    route("GET", "/api/lan", SALES, |a, _| {
+    route("GET", "/api/lan", SIGNED_IN, |a, _| {
         let lan: Vec<String> = lan_addresses().iter().map(|ip| format!("http://{ip}:{}", a.port)).collect();
         Ok(json!({ "lan": lan, "remote": a.remote.url() }).into())
     }),
@@ -343,11 +419,15 @@ pub static ROUTES: &[Route] = &[
     // ---- backups ----
     route("GET", "/api/backups", OWNER, |a, _| {
         let s = a.db();
-        Ok(json!({ "config": backup::config(&s)?, "status": backup::status(&s)?, "files": backup::list(&s)? }).into())
+        Ok(json!({ "config": backup::config(&s)?, "status": backup::status(&s)?, "files": backup::list(&s)?, "photos": a.copier.status(&s)? }).into())
     }),
-    route("PUT", "/api/backups/config", OWNER, |a, r| backup::set_config(&a.db(), &r.body).map(ok)),
+    route("PUT", "/api/backups/config", OWNER, |a, r| {
+        let s = a.db();
+        backup::set_config(&s, &r.body)?;
+        a.copier.start(&s).map(ok)
+    }),
     route("POST", "/api/backups", OWNER, |a, _| {
-        let s = backup::create(&a.db(), "")?;
+        let s = a.backup_now()?;
         if s["ok"] == true { Ok(s.into()) } else { Err(AppError { cause: s["error"].to_string(), ..fail("backup_failed").status(500) }) }
     }),
     route("GET", "/api/backups/:name", OWNER, |a, r| {
@@ -364,14 +444,16 @@ pub static ROUTES: &[Route] = &[
             return Err(fail("bad_backup"));
         }
         let path = backup::path(&s, name)?;
-        backup::restore(&mut s, &path, &r.me()?.name).map(ok)
+        backup::restore(&mut s, &path, &r.me()?.name)?;
+        a.copier.start(&s).map(ok)
     }),
     Route { limit: 300 * MB, ..route("POST", "/api/backups/upload", OWNER, |a, r| {
         let mut s = a.db();
         let tmp = s.dir.join("upload.tmp");
         let done = std::fs::write(&tmp, sent_file(r)?).map_err(AppError::from).and_then(|_| backup::restore(&mut s, &tmp, &r.me()?.name));
         let _ = std::fs::remove_file(&tmp);
-        done.map(ok)
+        done?;
+        a.copier.start(&s).map(ok)
     }) },
 ];
 
@@ -402,13 +484,30 @@ fn boot(a: &App, r: &Request) -> Res<Reply> {
         b["toured"] = s.toured()?.contains(&u.id).into();
         b["sources"] = json!(s.all("SELECT * FROM sources ORDER BY sort,id", p![])?);
         b["labels"] = json!(s.all("SELECT * FROM labels ORDER BY kind,id", p![])?);
-        b["partners"] = partners::all(&s, u)?;
-        b["users"] = if u.sales() { json!([]) } else { json!(s.all("SELECT id,name FROM users WHERE active=1 ORDER BY name", p![])?) };
-        if let Some(v) = a.updates.news(&s)?.filter(|_| u.role == Role::Owner) {
+        b["partners"] = if u.may("customers.view") { partners::all(&s, u)? } else { json!([]) };
+        b["users"] = if u.own_only() { json!([]) } else { json!(s.all("SELECT id,name FROM users WHERE active=1 ORDER BY name", p![])?) };
+        // When each picture was last changed.
+        b["avatars"] = json!(s.all("SELECT user_id,updated_at FROM avatars", p![])?.iter().map(|x| (x.i("user_id").to_string(), x.at("updated_at").clone())).collect::<Row>());
+        if let Some(v) = a.updates.news(&s)?.filter(|_| u.owner) {
             b["update"] = v.into();
         }
     }
     Ok(b.into())
+}
+/// The page cuts and shrinks a picture before it is sent, so anything large did not come from there.
+fn set_avatar(s: &Store, user: i64, r: &Request) -> Res<Reply> {
+    let data = sent_file(r)?;
+    let mime = image_type(data).ok_or_else(|| fail("bad_image"))?;
+    if data.len() > 200_000 {
+        return Err(fail("file_too_large").status(413));
+    }
+    if !s.exists("SELECT 1 FROM users WHERE id=?", p![user])? {
+        return Err(not_found());
+    }
+    s.run("INSERT INTO avatars VALUES (?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET mime=excluded.mime,data=excluded.data,updated_at=excluded.updated_at", p![user, mime, data.to_vec(), now()]).map(|_| ok(()))
+}
+fn drop_avatar(s: &Store, user: i64) -> Res<Reply> {
+    s.run("DELETE FROM avatars WHERE user_id=?", p![user]).map(|_| ok(()))
 }
 /// Only from the host computer, so nobody else on the Wi-Fi can claim a fresh installation.
 fn setup(a: &App, r: &Request) -> Res<Reply> {
@@ -422,7 +521,7 @@ fn setup(a: &App, r: &Request) -> Res<Reply> {
     if has_users(&s)? {
         return Err(fail("forbidden").status(403));
     }
-    let id = s.insert("INSERT INTO users (username,name,role,password_hash,created_at) VALUES (?,?,'owner',?,?)", p![username, name, hash, now()])?;
+    let id = s.insert("INSERT INTO users (username,name,role_id,password_hash,created_at) VALUES (?,?,(SELECT id FROM roles WHERE code='owner'),?,?)", p![username, name, hash, now()])?;
     let token = auth::create_session(&s, id)?;
     Ok(ok(()).header("Set-Cookie", session_cookie(r, &token)))
 }
@@ -444,12 +543,41 @@ fn change_password(a: &App, r: &Request) -> Res<Reply> {
     s.run("UPDATE users SET password_hash=? WHERE id=?", p![hash, u.id])?;
     auth::kick(&s, u.id, &r.token).map(ok)
 }
+/// A position that can be changed: any but the owner's.
+fn role(s: &Store, id: i64) -> Res<Row> {
+    let r = s.get("SELECT * FROM roles WHERE id=?", p![id])?.ok_or_else(not_found)?;
+    if r.s("code") == "owner" { Err(fail("forbidden").status(403)) } else { Ok(r) }
+}
+/// The position chosen for an account.
+fn role_of(s: &Store, b: &Row) -> Res<i64> {
+    let id = id_of(b, "role_id")?.ok_or_else(|| field("required_field", "role"))?;
+    if s.exists("SELECT 1 FROM roles WHERE id=?", p![id])? { Ok(id) } else { Err(field("invalid_field", "role")) }
+}
+fn save_role(a: &App, r: &Request, id: Option<i64>) -> Res<Reply> {
+    let (b, s) = (obj(&r.body)?, a.db());
+    let old = id.map(|id| role(&s, id)).transpose()?;
+    let name = required(b, "name", 20)?;
+    let bad = || field("invalid_field", "perms");
+    let chosen = b.at("perms").as_array().ok_or_else(bad)?.iter().map(|v| v.as_str().filter(|k| PERMS.iter().any(|p| p.0 == *k)).ok_or_else(bad)).collect::<Res<Vec<_>>>()?;
+    let perms = json!(auth::complete(&chosen)).to_string();
+    let id = match &old {
+        Some(o) => {
+            // Like a renamed source: without its code the interface stops translating it.
+            let code = o.opt("code").filter(|_| name == o.s("name"));
+            s.run("UPDATE roles SET name=?,code=?,perms=? WHERE id=?", p![&name, code, perms, o.i("id")])?;
+            o.i("id")
+        }
+        None => s.insert("INSERT INTO roles (name,perms) VALUES (?,?)", p![&name, perms])?,
+    };
+    s.audit(Some(r.me()?.id), if old.is_some() { "role.update" } else { "role.create" }, &name)?;
+    Ok(json!({ "id": id }).into())
+}
 fn create_user(a: &App, r: &Request) -> Res<Reply> {
     let b = obj(&r.body)?;
-    let (username, name, role) = (required(b, "username", 40)?, required(b, "name", 40)?, one_of(b.at("role"), &ROLES, "role")?);
+    let (username, name) = (required(b, "username", 40)?, required(b, "name", 40)?);
     let hash = hash_password(check_password(b.at("password"))?);
     let s = a.db();
-    s.run("INSERT INTO users (username,name,role,password_hash,created_at) VALUES (?,?,?,?,?)", p![&username, name, role, hash, now()])?;
+    s.run("INSERT INTO users (username,name,role_id,password_hash,created_at) VALUES (?,?,?,?,?)", p![&username, name, role_of(&s, b)?, hash, now()])?;
     s.audit(Some(r.me()?.id), "user.create", &username).map(ok)
 }
 fn update_user(a: &App, r: &Request) -> Res<Reply> {
@@ -460,9 +588,9 @@ fn update_user(a: &App, r: &Request) -> Res<Reply> {
         let t = s.get("SELECT * FROM users WHERE id=?", p![r.id()?])?.ok_or_else(not_found)?;
         let b = merged(&t, b);
         let active = b.truthy("active");
-        s.run("UPDATE users SET name=?,role=?,active=?,password_hash=? WHERE id=?",
-            p![required(&b, "name", 40)?, one_of(b.at("role"), &ROLES, "role")?, active, hash.as_deref().unwrap_or(t.s("password_hash")), t.i("id")])?;
-        if !s.exists("SELECT 1 FROM users WHERE role='owner' AND active=1", p![])? {
+        s.run("UPDATE users SET name=?,role_id=?,active=?,password_hash=? WHERE id=?",
+            p![required(&b, "name", 40)?, role_of(&s, &b)?, active, hash.as_deref().unwrap_or(t.s("password_hash")), t.i("id")])?;
+        if s.number(backup::OWNERS, p![])? == 0 {
             return Err(fail("last_owner"));
         }
         if hash.is_some() || !active {

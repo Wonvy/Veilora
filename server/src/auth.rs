@@ -9,41 +9,100 @@ use crate::db::Store;
 use crate::p;
 use crate::util::*;
 
-pub const ROLES: [&str; 3] = ["owner", "manager", "sales"];
 pub const SESSION_DAYS: i64 = 30;
 
-#[derive(Clone, Copy, PartialEq, PartialOrd, Debug)]
-pub enum Role {
-    Sales,
-    Manager,
+/// Everything a position can be allowed to do, and what else that takes. The owner may do all of it, and is the
+/// only one who gets to accounts, backups and system settings.
+pub const PERMS: [(&str, &[&str]); 26] = [
+    ("customers.view", &[]),
+    ("customers.edit", &["customers.view"]),
+    ("customers.all", &["customers.view"]),
+    ("customers.phone", &["customers.view"]),
+    ("customers.delete", &["customers.edit"]),
+    ("customers.merge", &["customers.all", "customers.phone", "customers.delete"]),
+    ("products.view", &[]),
+    ("products.cost", &["products.view"]),
+    // The form for products has the cost in it.
+    ("products.edit", &["products.cost"]),
+    ("orders.view", &["customers.view", "products.view"]),
+    ("orders.edit", &["orders.view"]),
+    ("orders.refund", &["orders.edit"]),
+    ("board", &["orders.view"]),
+    ("partners", &["customers.all"]),
+    ("rewards", &["customers.all", "orders.view"]),
+    ("fittings.view", &[]),
+    ("fittings.edit", &["fittings.view"]),
+    ("fittings.all", &["fittings.view"]),
+    ("fittings.phone", &["fittings.view"]),
+    ("fittings.body", &["fittings.view"]),
+    ("fittings.photos", &["fittings.view"]),
+    ("fittings.delete", &["fittings.edit"]),
+    ("fittings.turns", &["fittings.all", "fittings.edit"]),
+    ("lists", &[]),
+    ("import", &["customers.all", "customers.edit"]),
+    // The file holds everything there is.
+    ("export", &["customers.phone", "products.cost", "partners", "rewards"]),
+];
+/// The chosen permissions together with all they take, in the order of the list.
+pub fn complete(chosen: &[&str]) -> Vec<&'static str> {
+    let mut on: Vec<&str> = chosen.to_vec();
+    let mut i = 0;
+    while i < on.len() {
+        if let Some((_, needs)) = PERMS.iter().find(|p| p.0 == on[i]) {
+            on.extend(needs.iter().filter(|n| !on.contains(n)).copied().collect::<Vec<_>>());
+        }
+        i += 1;
+    }
+    PERMS.iter().map(|p| p.0).filter(|k| on.contains(k)).collect()
+}
+
+/// What it takes to use an address.
+#[derive(Clone, Copy)]
+pub enum Need {
+    /// Nothing: everyone on the network.
+    Open,
+    SignedIn,
+    May(&'static str),
+    /// Either of two.
+    Any(&'static str, &'static str),
     Owner,
 }
+
 #[derive(Clone)]
 pub struct User {
     pub id: i64,
     pub username: String,
     pub name: String,
-    pub role: Role,
+    pub owner: bool,
+    role: Value,
+    role_name: String,
+    perms: Vec<String>,
 }
+const WHO: &str = "SELECT u.id,u.username,u.name,u.password_hash,r.code,r.name AS role_name,r.perms FROM users u LEFT JOIN roles r ON r.id=u.role_id";
 impl User {
     fn from(r: &Row) -> Self {
-        let role = match r.s("role") {
-            "owner" => Role::Owner,
-            "manager" => Role::Manager,
-            _ => Role::Sales,
-        };
-        User { id: r.i("id"), username: r.s("username").into(), name: r.s("name").into(), role }
+        let owner = r.s("code") == "owner";
+        let perms = if owner { PERMS.iter().map(|p| p.0.to_string()).collect() } else { serde_json::from_str(r.s("perms")).unwrap_or_default() };
+        User { id: r.i("id"), username: r.s("username").into(), name: r.s("name").into(), owner, role: r.at("code").clone(), role_name: r.s("role_name").into(), perms }
     }
-    pub fn sales(&self) -> bool {
-        self.role == Role::Sales
+    pub fn may(&self, perm: &str) -> bool {
+        debug_assert!(PERMS.iter().any(|p| p.0 == perm), "{perm}");
+        self.perms.iter().any(|p| p == perm)
+    }
+    pub fn allowed(&self, need: Need) -> bool {
+        match need {
+            Need::Open | Need::SignedIn => true,
+            Need::May(perm) => self.may(perm),
+            Need::Any(a, b) => self.may(a) || self.may(b),
+            Need::Owner => self.owner,
+        }
+    }
+    /// Sees only the clients they are in charge of.
+    pub fn own_only(&self) -> bool {
+        !self.may("customers.all")
     }
     pub fn json(&self) -> Value {
-        let role = match self.role {
-            Role::Owner => "owner",
-            Role::Manager => "manager",
-            Role::Sales => "sales",
-        };
-        json!({ "id": self.id, "username": self.username, "name": self.name, "role": role })
+        json!({ "id": self.id, "username": self.username, "name": self.name, "owner": self.owner, "role": self.role, "role_name": self.role_name, "perms": self.perms })
     }
 }
 
@@ -94,7 +153,7 @@ impl Auth {
         if remote {
             self.attempt(&shared, 30)?;
         }
-        let u = store().get("SELECT * FROM users WHERE username=? AND active=1", p![username])?;
+        let u = store().get(&format!("{WHO} WHERE u.username=? AND u.active=1"), p![username])?;
         // Unknown names take just as long as known ones.
         let dummy = format!("{}:{}", "00".repeat(16), "00".repeat(32));
         let ok = verify_password(password, u.as_ref().map_or(&dummy, |u| u.s("password_hash")));
@@ -135,7 +194,7 @@ pub fn user(store: &Store, token: &str) -> Res<Option<User>> {
     if token.is_empty() {
         return Ok(None);
     }
-    let r = store.get("SELECT u.id,u.username,u.name,u.role FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>? AND u.active=1", p![sha(token), now()])?;
+    let r = store.get(&format!("{WHO} JOIN sessions s ON s.user_id=u.id WHERE s.token_hash=? AND s.expires_at>? AND u.active=1"), p![sha(token), now()])?;
     Ok(r.as_ref().map(User::from))
 }
 pub fn logout(store: &Store, token: &str) -> Res<()> {
@@ -151,6 +210,20 @@ pub fn kick(store: &Store, user: i64, except: &str) -> Res<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn permissions_bring_along_what_they_take() {
+        assert_eq!(complete(&["orders.edit"]), ["customers.view", "products.view", "orders.view", "orders.edit"]);
+        assert!(complete(&["export"]).contains(&"customers.view"));
+        for (key, needs) in PERMS {
+            assert!(needs.iter().all(|n| PERMS.iter().any(|p| p.0 == *n)), "{key}");
+        }
+        for r in crate::app::ROUTES {
+            if let Need::May(perm) = r.need {
+                assert!(PERMS.iter().any(|p| p.0 == perm), "{} {}", r.path, perm);
+            }
+        }
+    }
 
     #[test]
     fn passwords_from_the_earlier_version_still_work() {

@@ -79,7 +79,7 @@ pub fn load(s: &Store, id: i64) -> Res<Row> {
     s.get("SELECT * FROM products WHERE id=?", p![id])?.ok_or_else(not_found)
 }
 fn present(u: &User, p: Row) -> Row {
-    without(p, if u.sales() { &["name_key", "cost"] } else { &["name_key"] })
+    without(p, if u.may("products.cost") { &["name_key"] } else { &["name_key", "cost"] })
 }
 
 pub fn list(s: &Store, u: &User, q: &Row) -> Res {
@@ -155,8 +155,8 @@ pub fn detail(s: &Store, u: &User, id: i64) -> Res {
       FROM ({HOLDS}) h JOIN order_items i ON i.order_id=h.order_id AND i.product_id=h.product_id AND i.mode='rent' AND i.status=h.status AND i.block_from=h.block_from
       JOIN orders o ON o.id=i.order_id JOIN customers c ON c.id=o.customer_id
       WHERE i.product_id=? AND h.block_to>=? GROUP BY i.id ORDER BY i.block_from"), p![ready_again(s)?, id, add_days(&today(), -31)])?
-        .into_iter().map(|b| if can_see(u, &b) { without(b, &["owner_id"]) } else { without(b, &["owner_id", "name", "order_id", "no"]) }).collect();
-    let moves = if u.sales() { vec![] } else {
+        .into_iter().map(|b| if u.may("orders.view") && can_see(u, &b) { without(b, &["owner_id"]) } else { without(b, &["owner_id", "name", "order_id", "no"]) }).collect();
+    let moves = if !u.may("products.edit") { vec![] } else {
         s.all("SELECT m.*,u.name AS user_name,o.no FROM stock_moves m LEFT JOIN users u ON u.id=m.user_id
           LEFT JOIN orders o ON o.id=m.order_id WHERE m.product_id=? ORDER BY m.id DESC LIMIT 50", p![id])?
     };

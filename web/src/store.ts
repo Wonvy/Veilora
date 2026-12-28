@@ -5,13 +5,14 @@ import { errorText, loadLocale, packs, t } from './i18n'
 export interface Label { id: number; kind: 'category' | 'tag'; name: string; color: string }
 export interface Source { id: number; code: string | null; name: string; is_referral: number; is_partner: number; active: number }
 export interface Partner { id: number; name: string; active: number; lead_fee?: number; staff: { id: number; name: string; active: number }[] }
-export type Role = 'owner' | 'manager' | 'sales'
 
 export const app = reactive({
   ready: false, failed: '', fresh: false, toured: true, version: '', update: '', needs_setup: false, can_setup: false,
   branding: { name: 'Veilora', color: '#c2c0bc', logo: null as string | null },
-  user: null as { id: number; username: string; name: string; role: Role } | null,
+  user: null as { id: number; username: string; name: string; owner: boolean; role: string | null; role_name: string; perms: string[] } | null,
   sources: [] as Source[], labels: [] as Label[], partners: [] as Partner[], users: [] as { id: number; name: string }[],
+  /** When the picture of each member of staff was last changed. */
+  avatars: {} as Record<string, string>,
 })
 export const STAGES = ['new', 'following', 'appointed', 'visited', 'won', 'lost']
 /** Clients chosen in the list. They stay chosen from page to page, and until the tab is closed. */
@@ -22,8 +23,19 @@ export const MOST = 500
 export const RELATIONS = ['partner', 'family', 'friend', 'bestie', 'colleague', 'other']
 export const COLORS = ['red', 'orange', 'amber', 'green', 'teal', 'blue', 'pink', 'gray']
 
-export const isManager = () => app.user?.role === 'owner' || app.user?.role === 'manager'
-export const isOwner = () => app.user?.role === 'owner'
+/** Whether the person signed in may do something. The server decides again; this only keeps out what would fail. */
+export const may = (perm: string) => !!app.user?.perms.includes(perm)
+export const isOwner = () => !!app.user?.owner
+/** What each page takes. The settings have their own tabs. */
+const PAGES: [RegExp, string][] = [
+  [/^\/(customers.*|graph|print)?$/, 'customers.view'], [/^\/calendar$/, 'customers.view|fittings.view'], [/^\/fittings$/, 'fittings.view'], [/^\/duplicates$/, 'customers.merge'], [/^\/orders/, 'orders.view'], [/^\/products/, 'products.view'],
+  [/^\/board$/, 'board'], [/^\/(commissions|slip|shops|partners)$/, 'partners'], [/^\/rewards$/, 'rewards'],
+]
+export const canOpen = (path: string) => { const p = PAGES.find(([r]) => r.test(path)); return !p || p[1].split('|').some(may) }
+export const settingsTabs = () => ['me', 'access', ...(may('lists') ? ['lists'] : []), ...(may('import') || may('export') ? ['data'] : []), ...(isOwner() ? ['users', 'rental', 'brand', 'languages', 'backup', 'update', 'audit'] : [])]
+/** Where to go instead of a page that is not for them. */
+export const firstPage = () => ['/', '/fittings', '/products', '/settings'].find(canOpen)!
+export const roleName = (r: { code?: string | null; name: string }) => (r.code ? t(`role.${r.code}`) : r.name)
 export const sourceName = (s: { code?: string | null; name: string }) => (s.code ? t(`source.${s.code}`) : s.name)
 export const label = (id: number | null) => app.labels.find((l) => l.id === id)
 export const logoUrl = () => (app.branding.logo ? `/api/branding/logo?v=${encodeURIComponent(app.branding.logo)}` : '/icon.svg')
@@ -35,7 +47,7 @@ export async function boot() {
     const b = await get('/api/boot')
     packs.value = b.languages
     await loadLocale()
-    Object.assign(app, { sources: [], labels: [], partners: [], users: [], update: '' }, b, { ready: true, failed: '' })
+    Object.assign(app, { sources: [], labels: [], partners: [], users: [], avatars: {}, update: '' }, b, { ready: true, failed: '' })
     applyBrand()
   } catch (e) {
     app.failed = errorText(e)

@@ -40,13 +40,13 @@ pub struct CustomerData {
 }
 
 pub fn can_see(u: &User, c: &Row) -> bool {
-    !u.sales() || c.id("owner_id") == Some(u.id)
+    u.may("customers.view") && (!u.own_only() || c.id("owner_id") == Some(u.id))
 }
 fn tag_ids(c: &Row) -> Vec<i64> {
     c.s("tag_ids").split(',').filter_map(|t| t.parse().ok()).collect()
 }
 pub fn phones_hidden(s: &Store, u: &User) -> Res<bool> {
-    Ok(u.sales() && s.setting("mask_phone")? == true)
+    Ok(!u.may("customers.phone") || (u.own_only() && s.setting("mask_phone")? == true))
 }
 fn present(s: &Store, u: &User, mut c: Row) -> Res<Row> {
     let masked = !c.s("phone").is_empty() && phones_hidden(s, u)?;
@@ -65,7 +65,7 @@ pub fn load(s: &Store, u: &User, id: i64, deleted: bool) -> Res<Row> {
 
 /// `owner`: only this user's customers.
 pub fn filter(u: &User, owner: Option<i64>, q: &Row) -> Res<(String, Vec<Sql>)> {
-    let mut w: Vec<String> = vec![if q.s("deleted") == "1" && !u.sales() { "c.deleted_at IS NOT NULL" } else { "c.deleted_at IS NULL" }.into()];
+    let mut w: Vec<String> = vec![if q.s("deleted") == "1" && u.may("customers.delete") { "c.deleted_at IS NOT NULL" } else { "c.deleted_at IS NULL" }.into()];
     let mut p = p![];
     if let Some(id) = owner {
         w.push("c.owner_id=?".into());
@@ -78,8 +78,9 @@ pub fn filter(u: &User, owner: Option<i64>, q: &Row) -> Res<(String, Vec<Sql>)> 
         p.extend(p![&l, &l, &l]);
         let digits = normalize_phone(&q_text);
         if is_number(&digits, 1, 60) {
-            parts.push("c.phone LIKE ?");
-            p.extend(p![format!("%{digits}%")]);
+            let (part, value) = phone_match(u, &digits);
+            parts.push(part);
+            p.extend(p![value]);
         }
         let py = pinyin_query(&q_text);
         if !py.is_empty() {
@@ -114,8 +115,13 @@ pub fn filter(u: &User, owner: Option<i64>, q: &Row) -> Res<(String, Vec<Sql>)> 
     }
     Ok((w.join(" AND "), p))
 }
+/// How digits typed into a search find a phone number. Whoever may not see numbers has to know the whole one,
+/// or they could be worked out piece by piece.
+pub fn phone_match(u: &User, digits: &str) -> (&'static str, String) {
+    if u.may("customers.phone") { ("c.phone LIKE ?", format!("%{digits}%")) } else { ("c.phone=?", digits.into()) }
+}
 pub fn own(u: &User) -> Option<i64> {
-    u.sales().then_some(u.id)
+    u.own_only().then_some(u.id)
 }
 fn with(mut a: Vec<Sql>, b: Vec<Sql>) -> Vec<Sql> {
     a.extend(b);
@@ -179,7 +185,7 @@ pub fn printout(s: &Store, u: &User, body: &Value) -> Res {
             Err(e) if e.code == "not_found" => continue,
             c => c?,
         };
-        items.push(merged(&present(s, u, c)?, &crate::orders::for_customer(s, id)?));
+        items.push(merged(&present(s, u, c)?, &crate::orders::for_customer(s, u, id)?));
     }
     s.audit(Some(u.id), "customer.print", &items.len().to_string())?;
     Ok(json!(items))
@@ -193,9 +199,9 @@ pub fn lookup(s: &Store, u: &User, q: &Row) -> Res {
     }
     let only = Row::from_iter([("q".to_string(), Value::from(t.as_str()))]);
     let number = normalize_phone(&t);
-    let rows = if u.sales() && q.s("mine") != "1" && t.trim_start_matches('+').chars().all(|c| c.is_ascii_digit() || c.is_whitespace() || c == '-') {
+    let rows = if u.own_only() && q.s("mine") != "1" && t.trim_start_matches('+').chars().all(|c| c.is_ascii_digit() || c.is_whitespace() || c == '-') {
         // Phone fragments would let sales confirm hidden numbers digit by digit; require a whole number from them.
-        s.all(&format!("{SELECT} WHERE c.deleted_at IS NULL AND ((c.phone=? AND c.phone<>'') OR (c.owner_id=? AND c.phone LIKE ?)) LIMIT 12"), p![&number, u.id, like(&number)])?
+        s.all(&format!("{SELECT} WHERE c.deleted_at IS NULL AND ((c.phone=? AND c.phone<>'') OR (?=1 AND c.owner_id=? AND c.phone LIKE ?)) LIMIT 12"), p![&number, u.may("customers.phone"), u.id, like(&number)])?
     } else {
         let (w, p) = filter(u, if q.s("mine") == "1" { own(u) } else { None }, &only)?;
         s.all(&format!("{SELECT} WHERE {w} ORDER BY c.updated_at DESC LIMIT 12"), p)?
@@ -204,7 +210,7 @@ pub fn lookup(s: &Store, u: &User, q: &Row) -> Res {
 }
 
 pub fn detail(s: &Store, u: &User, id: i64) -> Res<Row> {
-    let c = load(s, u, id, !u.sales())?;
+    let c = load(s, u, id, u.may("customers.delete"))?;
     let see = |r: Row| {
         let open = can_see(u, &r);
         let mut r = without(r, &["owner_id"]);
@@ -220,6 +226,8 @@ pub fn detail(s: &Store, u: &User, id: i64) -> Res<Row> {
         JOIN customers c ON c.id=CASE WHEN r.a_id=?1 THEN r.b_id ELSE r.a_id END
         WHERE (r.a_id=?1 OR r.b_id=?1) AND c.deleted_at IS NULL ORDER BY r.id", p![id])?;
     let referrals = s.all("SELECT id AS customer_id,name,stage,created_at,owner_id FROM customers WHERE referrer_id=? AND deleted_at IS NULL ORDER BY id DESC", p![id])?;
+    let from = s.get("SELECT f.date FROM customers c JOIN fittings f ON f.id=c.from_fitting_id WHERE c.id=?", p![id])?;
+    c.insert("from_date".into(), from.map_or(Value::Null, |f| f.at("date").clone()));
     c.insert("relations".into(), relations.into_iter().map(see).collect());
     c.insert("referrals".into(), referrals.into_iter().map(see).collect());
     c.insert("referrer_open".into(), referrer_open.into());
@@ -246,7 +254,7 @@ pub fn parse(s: &Store, u: &User, input: &Value, old: Option<&Row>) -> Res<Custo
         referrer_id: id_of(&b, "referrer_id")?,
         partner_id: id_of(&b, "partner_id")?,
         partner_staff_id: id_of(&b, "partner_staff_id")?,
-        owner_id: if u.sales() { Some(u.id) } else { id_of(&b, "owner_id")? },
+        owner_id: if u.own_only() { Some(u.id) } else { id_of(&b, "owner_id")? },
         category_id: id_of(&b, "category_id")?,
         tag_ids: vec![],
         notes: text(&b, "notes", 5000)?,
@@ -322,12 +330,12 @@ pub fn similar(s: &Store, u: &User, body: &Value) -> Res {
 }
 
 fn check_duplicate(s: &Store, u: &User, phone: &str, me: i64, allow: bool) -> Res<()> {
-    if phone.is_empty() || (allow && !u.sales()) {
+    if phone.is_empty() || (allow && !u.own_only()) {
         return Ok(());
     }
     let Some(d) = s.get(&format!("{SELECT} WHERE c.phone=? AND c.id<>? AND c.deleted_at IS NULL"), p![phone, me])? else { return Ok(()) };
     let id = can_see(u, &d).then(|| d.i("id"));
-    Err(fail("duplicate_phone").status(409).with(json!({ "name": d.s("name"), "owner": d.s("owner_name"), "id": id, "can_override": !u.sales() })))
+    Err(fail("duplicate_phone").status(409).with(json!({ "name": d.s("name"), "owner": d.s("owner_name"), "id": id, "can_override": !u.own_only() })))
 }
 
 fn columns(d: &CustomerData) -> Vec<Sql> {
@@ -378,6 +386,14 @@ pub fn create(s: &Store, u: &User, body: &Value) -> Res {
         check_duplicate(s, u, &d.phone, 0, obj(body)?.is_true("allow_duplicate"))?;
         let id = insert(s, u, &d)?;
         set_added(s, id, obj(body)?)?;
+        // Only where they came from: the two records stay apart.
+        if let Some(f) = id_of(obj(body)?, "from_fitting_id")? {
+            if !u.may("fittings.view") {
+                return Err(fail("forbidden").status(403));
+            }
+            crate::fittings::load(s, u, f)?;
+            s.run("UPDATE customers SET from_fitting_id=? WHERE id=?", p![f, id])?;
+        }
         s.audit(Some(u.id), "customer.create", &d.name)?;
         Ok(json!({ "id": id }))
     })
@@ -415,7 +431,7 @@ pub fn remove(s: &Store, u: &User, id: i64, deleted: bool) -> Res<()> {
 
 pub fn reveal(s: &Store, u: &User, id: i64) -> Res {
     let c = load(s, u, id, false)?;
-    if u.sales() {
+    if u.own_only() {
         s.audit(Some(u.id), "customer.reveal", c.s("name"))?;
     }
     Ok(json!({ "phone": c.s("phone") }))

@@ -2,8 +2,8 @@
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { t } from '../i18n'
-import { app } from '../store'
-const TOPICS = ['start', 'add', 'search', 'labels', 'calendar', 'board', 'print', 'visit', 'goods', 'order', 'money', 'referral', 'reward', 'commission', 'import', 'mobile', 'remote', 'users', 'brand', 'language', 'backup', 'update', 'problems']
+import { app, canOpen } from '../store'
+const TOPICS = ['start', 'add', 'search', 'labels', 'calendar', 'board', 'print', 'visit', 'fittings', 'goods', 'order', 'money', 'referral', 'reward', 'commission', 'import', 'mobile', 'remote', 'users', 'brand', 'language', 'backup', 'update', 'problems']
 const route = useRoute(), router = useRouter()
 const guide = async () => { await router.push('/'); app.toured = false }
 const q = ref('')
@@ -24,7 +24,7 @@ const jump = (id: string) => document.getElementById(id)?.scrollIntoView({ behav
 </script>
 <template>
   <div class="page">
-    <div class="row between"><h1>{{ t('nav.help') }}</h1><button class="btn" @click="guide">{{ t('tour.again') }}</button><input v-model="q" class="input find" type="search" :placeholder="t('help.find')" /></div>
+    <div class="row between"><h1>{{ t('nav.help') }}</h1><button v-if="canOpen('/')" class="btn" @click="guide">{{ t('tour.again') }}</button><input v-model="q" class="input find" type="search" :placeholder="t('help.find')" /></div>
     <div class="cols"><nav class="toc"><button v-for="x in shown" :key="x.id" class="btn bare" @click="jump(x.id)">{{ x.title }}</button></nav>
       <div class="stack"><article v-for="x in shown" :id="x.id" :key="x.id" class="panel pad"><h2>{{ x.title }}</h2>
         <template v-for="(b, i) in blocks(x.body)" :key="i"><p v-if="b.tag === 'p'">{{ b.lines[0] }}</p><component :is="b.tag" v-else><li v-for="l in b.lines" :key="l">{{ l }}</li></component></template></article>

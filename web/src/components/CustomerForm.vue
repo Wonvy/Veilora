@@ -4,14 +4,16 @@ import { api, ApiError, get, post } from '../api'
 import { iso } from '../days'
 import { date, errorText, t } from '../i18n'
 import { bare } from '../partners'
+import type { Origin } from '../origins'
 import { matchAt } from '../search'
-import { app, isManager, sourceName, STAGES, toast } from '../store'
+import { app, may, sourceName, STAGES, toast } from '../store'
 import DateInput from './DateInput.vue'
 import Modal from './Modal.vue'
+import OriginPick from './OriginPick.vue'
 import Picker from './Picker.vue'
 
 /** `link` offers the way to the client's own page, where the form is opened from somewhere else. */
-const props = defineProps<{ customer?: any; link?: boolean }>()
+const props = defineProps<{ customer?: any; link?: boolean; from?: Origin }>()
 const emit = defineEmits<{ close: []; saved: [id: number] }>()
 const c = props.customer
 const today = iso(new Date()), addedOn = c ? iso(new Date(c.created_at)) : today
@@ -22,12 +24,21 @@ const f = reactive({
   partner_id: c?.partner_id ?? '', partner_staff_id: c?.partner_staff_id ?? '', tag_ids: [...(c?.tag_ids ?? [])] as number[], notes: c?.notes ?? '',
 })
 const referrer = ref<{ id: number; name: string } | null>(c?.referrer_id ? { id: c.referrer_id, name: c.referrer_name } : null)
-// A number hidden from sales stays hidden, and is left alone when saving, until they ask for it.
+// A hidden number stays hidden, and is left alone when saving, until they ask for it.
 const hidden = ref(!!c?.phone_masked), revealing = ref(false)
 async function reveal() {
   if (revealing.value) return
   revealing.value = true
   try { f.phone = (await post(`/api/customers/${c.id}/reveal`)).phone; hidden.value = false } catch (e) { toast(errorText(e), true) } finally { revealing.value = false }
+}
+// Taken over from the fitting table: a copy, which only remembers where it came from.
+const from = ref<Origin | null>(null)
+function take(x: Origin | null) {
+  from.value = x
+  if (!x) return
+  f.name = x.name
+  if (!x.hidden && x.phone) f.phone = x.phone
+  if (x.wedding_date) f.wedding_date = x.wedding_date
 }
 const busy = ref(false), error = ref(''), duplicate = ref(false)
 const isReferral = computed(() => !!app.sources.find((s) => s.id === f.source_id)?.is_referral)
@@ -51,6 +62,7 @@ watch(typed, (now) => {
   }, 300)
 })
 onUnmounted(() => { clearTimeout(timer); asked++ })
+if (props.from) take(props.from)
 
 // A new source can be added on the spot.
 const NEW = 'new', naming = ref(false), sourceTitle = ref(''), addingSource = ref(false)
@@ -107,7 +119,7 @@ async function save(allow = false) {
   error.value = ''
   duplicate.value = false
   try {
-    const body = { ...f, added_on: f.added_on === addedOn ? undefined : f.added_on, phone: hidden.value ? undefined : f.phone, referrer_id: isReferral.value ? referrer.value?.id : null, partner_id: isPartner.value ? f.partner_id : null, partner_staff_id: isPartner.value ? f.partner_staff_id : null, version: c?.version, allow_duplicate: allow }
+    const body = { ...f, added_on: f.added_on === addedOn ? undefined : f.added_on, phone: hidden.value ? undefined : f.phone, referrer_id: isReferral.value ? referrer.value?.id : null, partner_id: isPartner.value ? f.partner_id : null, partner_staff_id: isPartner.value ? f.partner_staff_id : null, from_fitting_id: from.value?.id, version: c?.version, allow_duplicate: allow }
     const r = c ? await api('PATCH', `/api/customers/${c.id}`, body) : await post('/api/customers', body)
     if (body.partner_id) localStorage.setItem(LAST, String(body.partner_id))
     toast(t('saved'))
@@ -121,8 +133,8 @@ async function save(allow = false) {
 <template>
   <Modal :title="t(c ? 'customer.edit' : 'customer.add')" @close="emit('close')">
     <form id="customer" class="grid2" @submit.prevent="save()">
-      <label class="field"><span>{{ t('f.name') }} <b>*</b></span><input v-model="f.name" class="input" required maxlength="60" autocomplete="off" /></label>
-      <div v-if="hidden" class="field"><span>{{ t('f.phone') }}</span><div class="naming"><input :value="f.phone" class="input" readonly :aria-label="t('f.phone')" /><button type="button" class="btn" :disabled="revealing" @click="reveal">{{ t('customer.reveal') }}</button></div></div>
+      <div class="field"><label class="field"><span>{{ t('f.name') }} <b>*</b></span><input v-model="f.name" class="input" required maxlength="60" autocomplete="off" /></label><OriginPick v-if="!c" :model-value="from" :q="f.name" :kinds="['fitting']" @update:model-value="take" /></div>
+      <div v-if="hidden" class="field"><span>{{ t('f.phone') }}</span><div class="naming"><input :value="f.phone" class="input" readonly :aria-label="t('f.phone')" /><button v-if="may('customers.phone')" type="button" class="btn" :disabled="revealing" @click="reveal">{{ t('customer.reveal') }}</button></div></div>
       <label v-else class="field"><span>{{ t('f.phone') }}</span><input v-model="f.phone" class="input" type="tel" maxlength="30" autocomplete="off" /></label>
       <label class="field"><span>{{ t('f.wechat') }}</span><input v-model="f.wechat" class="input" maxlength="60" autocomplete="off" /></label>
       <label class="field"><span>{{ t('f.partner_name') }}</span><input v-model="f.partner_name" class="input" maxlength="60" autocomplete="off" /></label>
@@ -135,20 +147,20 @@ async function save(allow = false) {
       <label class="field"><span>{{ t('f.stage') }}</span><select v-model="f.stage"><option v-for="s in STAGES" :key="s" :value="s">{{ t(`stage.${s}`) }}</option></select></label>
       <div v-if="naming" class="field"><span>{{ t('source.add') }}</span><div class="naming"><input v-model="sourceTitle" class="input" maxlength="30" :placeholder="t('source.new')" :aria-label="t('source.new')" @vue:mounted="(n: any) => n.el.focus()" @keydown.enter.prevent="addSource" @keydown.esc.stop.prevent="naming = false" />
         <button type="button" class="btn" :disabled="addingSource || !sourceTitle.trim()" @click="addSource">{{ t('add') }}</button><button type="button" class="btn bare" @click="naming = false">{{ t('cancel') }}</button></div></div>
-      <label v-else class="field"><span>{{ t('f.source_id') }}</span><select :value="f.source_id" @change="pickSource"><option value="">{{ t('unset') }}</option><option v-for="s in sources" :key="s.id" :value="s.id">{{ sourceName(s) }}</option><option v-if="isManager()" :value="NEW">＋ {{ t('source.add') }}</option></select></label>
+      <label v-else class="field"><span>{{ t('f.source_id') }}</span><select :value="f.source_id" @change="pickSource"><option value="">{{ t('unset') }}</option><option v-for="s in sources" :key="s.id" :value="s.id">{{ sourceName(s) }}</option><option v-if="may('lists')" :value="NEW">＋ {{ t('source.add') }}</option></select></label>
       <div v-if="isReferral" class="wide field"><span>{{ t('f.referrer_id') }} <b>*</b></span><Picker v-model="referrer" :exclude="c?.id" /></div>
       <label v-if="isPartner" class="wide field"><span>{{ t('f.partner_shop') }}</span><select :value="f.partner_id" @change="pickShop(Number(($event.target as HTMLSelectElement).value) || '')"><option value="">{{ t('unset') }}</option><option v-for="p in shops" :key="p.id" :value="p.id">{{ p.name }}</option></select>
         <span v-if="!shops.length" class="small muted">{{ t('partner.setup_first') }}</span></label>
       <div v-if="isPartner && f.partner_id" class="wide field" role="group" :aria-label="t('f.partner_staff_id')"><span>{{ t('f.partner_staff_id') }}</span>
         <input v-if="people.all.length > 8" v-model="find" class="input" type="search" maxlength="30" autocomplete="off" :placeholder="t('partner.find')" :aria-label="t('partner.find')" @keydown.enter.prevent="people.shown.length === 1 && (f.partner_staff_id = people.shown[0].id)" />
         <div class="row tags"><button v-for="x in people.shown" :key="x.id" type="button" class="tag" :class="{ on: x.id === f.partner_staff_id }" :aria-pressed="x.id === f.partner_staff_id" @click="f.partner_staff_id = x.id === f.partner_staff_id ? '' : x.id">{{ x.name }}</button>
-          <button v-if="isManager() && !hiring" type="button" class="btn bare" @click="hiring = true; staffName = find">＋ {{ t('partner.staff_new') }}</button></div>
+          <button v-if="may('partners') && !hiring" type="button" class="btn bare" @click="hiring = true; staffName = find">＋ {{ t('partner.staff_new') }}</button></div>
         <div v-if="hiring" class="naming"><input v-model="staffName" class="input" maxlength="30" :placeholder="t('partner.staff_new')" :aria-label="t('partner.staff_new')" @vue:mounted="(n: any) => n.el.focus()" @keydown.enter.prevent="addStaff" @keydown.esc.stop.prevent="hiring = false" />
           <button type="button" class="btn" :disabled="addingSource || !staffName.trim()" @click="addStaff">{{ t('add') }}</button><button type="button" class="btn bare" @click="hiring = false">{{ t('cancel') }}</button></div>
         <span v-if="!f.partner_staff_id" class="small muted">{{ t('partner.later') }}</span></div>
       <div v-if="of('tag').length" class="wide field"><span>{{ t('f.tags') }}</span>
         <div class="row tags"><button v-for="l in of('tag')" :key="l.id" type="button" class="tag" :class="{ on: f.tag_ids.includes(l.id) }" :aria-pressed="f.tag_ids.includes(l.id)" @click="toggle(l.id)"><span class="chip" :class="`c-${l.color}`">{{ l.name }}</span></button></div></div>
-      <label v-if="isManager()" class="field"><span>{{ t('f.owner_id') }}</span><select v-model="f.owner_id"><option value="">{{ t('unassigned') }}</option><option v-for="u in app.users" :key="u.id" :value="u.id">{{ u.name }}</option></select></label>
+      <label v-if="may('customers.all')" class="field"><span>{{ t('f.owner_id') }}</span><select v-model="f.owner_id"><option value="">{{ t('unassigned') }}</option><option v-for="u in app.users" :key="u.id" :value="u.id">{{ u.name }}</option></select></label>
       <label class="field wide"><span>{{ t('f.notes') }}</span><textarea v-model="f.notes" maxlength="5000" /></label>
     </form>
     <template #footer>

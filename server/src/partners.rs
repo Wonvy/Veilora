@@ -12,7 +12,7 @@ pub fn all(s: &Store, u: &User) -> Res {
     let staff = s.all("SELECT * FROM partner_staff ORDER BY active DESC,id", p![])?;
     Ok(s.all("SELECT * FROM partners ORDER BY active DESC,id", p![])?.into_iter().map(|p| {
         let mine: Vec<&Row> = staff.iter().filter(|x| x.i("partner_id") == p.i("id")).collect();
-        let mut p = if u.sales() { without(p.clone(), &["lead_fee"]) } else { p.clone() };
+        let mut p = if u.may("partners") { p.clone() } else { without(p.clone(), &["lead_fee"]) };
         p.insert("staff".into(), json!(mine));
         p
     }).collect())

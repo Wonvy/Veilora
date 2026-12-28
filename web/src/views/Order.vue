@@ -8,7 +8,7 @@ import OrderForm from '../components/OrderForm.vue'
 import Thumb from '../components/Thumb.vue'
 import { daysBetween, METHODS, money, toCents, yuan } from '../goods'
 import { date, dateTime, errorText, t } from '../i18n'
-import { ask, isManager, toast, useAction, useLoad } from '../store'
+import { ask, may, toast, useAction, useLoad } from '../store'
 
 const url = `/api/orders/${useRoute().params.id}`
 const { data: o, error, load } = useLoad(() => get(url))
@@ -59,7 +59,7 @@ async function refundItem(i: any) { if (await ask(t('order.sale_return_ask', { n
     <p v-if="error" class="note bad">{{ error }}</p>
     <template v-if="o">
       <div class="row between"><div><h1><RouterLink :to="`/customers/${o.customer_id}`">{{ o.customer_name }}</RouterLink> <span class="chip" :class="`o-${o.status}`">{{ t(`ostate.${o.status}`) }}</span></h1><p class="muted small num">{{ o.no }} · {{ dateTime(o.created_at) }}</p></div>
-        <div v-if="live" class="row"><button v-if="some('booked')" class="btn main" :disabled="busy" @click="handover">{{ t(o.items.some((i: any) => i.mode === 'rent') ? 'order.handover' : 'order.deliver') }}</button><button v-if="some('out')" class="btn main" @click="openReturn">{{ t('order.return') }}</button>
+        <div v-if="live && may('orders.edit')" class="row"><button v-if="some('booked')" class="btn main" :disabled="busy" @click="handover">{{ t(o.items.some((i: any) => i.mode === 'rent') ? 'order.handover' : 'order.deliver') }}</button><button v-if="some('out')" class="btn main" @click="openReturn">{{ t('order.return') }}</button>
           <button v-if="o.items.some((i: any) => i.mode === 'rent' && ['booked', 'out'].includes(i.status)) && !all('booked')" class="btn" @click="until = o.return_date; modal = 'extend'">{{ t('order.extend') }}</button>
           <button v-if="all('booked')" class="btn" @click="modal = 'edit'">{{ t('edit') }}</button><button v-if="all('booked')" class="btn danger" @click="penalty = ''; modal = 'cancel'">{{ t('order.cancel') }}</button></div></div>
       <p v-if="lateDays" class="note bad">{{ t('order.late', { n: lateDays }) }}</p>
@@ -68,16 +68,16 @@ async function refundItem(i: any) { if (await ask(t('order.sale_return_ask', { n
           <section class="panel"><header><h2>{{ t('order.goods') }}</h2></header><ul class="list"><li v-for="i in o.items" :key="i.id" class="item"><Thumb :id="i.photo" /><span class="grow"><RouterLink :to="`/products/${i.product_id}`"><b>{{ i.name }}</b></RouterLink> <span class="small muted">{{ [i.code, i.size].filter(Boolean).join(' · ') }}</span><br />
             <span class="small">{{ t(`mode.${i.mode}`) }}<template v-if="i.qty > 1"> × {{ i.qty }}</template> · {{ t(`istate.${i.status}`) }}<template v-if="i.condition"> · {{ t(`cond.${i.condition}`) }}</template></span><span v-if="i.return_note" class="small muted"> · {{ i.return_note }}</span>
             <span v-if="i.next_pickup && ['booked', 'out'].includes(i.status)" class="small muted"><br />{{ t('order.next', { date: date(i.next_pickup) }) }}</span></span>
-            <span class="num">{{ money(i.price * i.qty) }}</span><button v-if="i.status === 'delivered' && isManager()" class="btn bare small" @click="refundItem(i)">{{ t('order.sale_return') }}</button></li></ul></section>
+            <span class="num">{{ money(i.price * i.qty) }}</span><button v-if="i.status === 'delivered' && may('orders.refund')" class="btn bare small" @click="refundItem(i)">{{ t('order.sale_return') }}</button></li></ul></section>
           <section class="panel"><header><h2>{{ t('money.log') }}</h2></header><ul class="list"><li v-for="x in log" :key="x.table + x.id" class="item" :class="{ void: x.voided_at }"><span class="grow"><b>{{ x.label }}</b><span class="small muted"><template v-if="x.method && x.type !== 'deposit_keep'"> · {{ t(`method.${x.method}`) }}</template><template v-if="x.note"> · {{ x.note }}</template><br />{{ dateTime(x.created_at) }} · {{ x.user_name }}<template v-if="x.voided_at"> · {{ t('money.voided') }}</template></span></span>
-            <span class="num amount">{{ x.out ? '−' : '' }}{{ money(x.amount) }}</span><button v-if="!x.voided_at && isManager()" class="btn bare small" @click="voidEntry(x)">{{ t('money.void') }}</button></li></ul><p v-if="!log.length" class="empty">{{ t('money.none') }}</p></section>
+            <span class="num amount">{{ x.out ? '−' : '' }}{{ money(x.amount) }}</span><button v-if="!x.voided_at && may('orders.refund')" class="btn bare small" @click="voidEntry(x)">{{ t('money.void') }}</button></li></ul><p v-if="!log.length" class="empty">{{ t('money.none') }}</p></section>
         </div>
         <div class="stack">
           <section class="panel pad stack"><dl class="kv"><dt>{{ t('money.due') }}</dt><dd class="num">{{ money(o.due) }}</dd><dt>{{ t('money.paid') }}</dt><dd class="num">{{ money(o.paid) }}</dd>
             <dt><b>{{ t(balance < 0 ? 'money.to_refund' : 'money.balance') }}</b></dt><dd class="num" :class="balance ? 'bad' : 'good'"><b>{{ money(Math.abs(balance)) }}</b></dd>
             <template v-if="o.deposit || o.held"><dt>{{ t('money.held') }}</dt><dd class="num">{{ money(o.held) }} <span class="muted">/ {{ money(o.deposit) }}</span></dd></template></dl>
-            <div class="row"><button v-if="live || balance > 0" class="btn" :class="{ main: balance > 0 }" @click="openMoney('pay')">{{ t('pay.pay') }}</button><button v-if="live && some('booked') && o.held < o.deposit" class="btn" @click="openMoney('deposit_in')">{{ t('pay.deposit_in') }}</button>
-              <button v-if="o.held && !some('out')" class="btn" @click="openMoney(balance > 0 ? 'deposit_keep' : 'deposit_out')">{{ t(balance > 0 ? 'pay.deposit_keep' : 'pay.deposit_out') }}</button><button v-if="balance < 0 && isManager()" class="btn" @click="openMoney('refund')">{{ t('pay.refund') }}</button><button class="btn bare" @click="openMoney(balance > 0 ? 'pay' : 'charge.other')">{{ t('money.other') }}</button></div></section>
+            <div v-if="may('orders.edit')" class="row"><button v-if="live || balance > 0" class="btn" :class="{ main: balance > 0 }" @click="openMoney('pay')">{{ t('pay.pay') }}</button><button v-if="live && some('booked') && o.held < o.deposit" class="btn" @click="openMoney('deposit_in')">{{ t('pay.deposit_in') }}</button>
+              <button v-if="o.held && !some('out')" class="btn" @click="openMoney(balance > 0 ? 'deposit_keep' : 'deposit_out')">{{ t(balance > 0 ? 'pay.deposit_keep' : 'pay.deposit_out') }}</button><button v-if="balance < 0 && may('orders.refund')" class="btn" @click="openMoney('refund')">{{ t('pay.refund') }}</button><button class="btn bare" @click="openMoney(balance > 0 ? 'pay' : 'charge.other')">{{ t('money.other') }}</button></div></section>
           <section class="panel pad"><dl class="kv"><template v-for="k in ['event_date', 'pickup_date', 'return_date']" :key="k"><template v-if="o[k]"><dt>{{ t(`f.${k}`) }}</dt><dd>{{ date(o[k]) }}</dd></template></template>
             <template v-if="o.discount"><dt>{{ t('f.discount') }}</dt><dd class="num">{{ money(o.discount) }}</dd></template>
             <template v-if="o.reward"><dt>{{ t('reward.one') }}</dt><dd><RouterLink :to="`/customers/${o.reward.referrer_id}`">{{ o.reward.referrer_name }}</RouterLink> {{ o.reward.mode === 'points' ? t('reward.points', { n: o.reward.amount }) : money(o.reward.amount) }}<span v-if="o.reward.revoked_at" class="muted"> {{ t('reward.revoked') }}</span></dd></template></dl><p v-if="o.notes" class="notes">{{ o.notes }}</p></section>
@@ -85,7 +85,7 @@ async function refundItem(i: any) { if (await ask(t('order.sale_return_ask', { n
       </div>
       <OrderForm v-if="modal === 'edit'" :order="o" @close="modal = ''" @saved="done" />
       <Modal v-if="modal === 'money'" slim :title="t('money.record')" @close="modal = ''"><form id="money" class="stack" @submit.prevent="saveMoney">
-        <label class="field"><span>{{ t('f.pay_type') }}</span><select v-model="m.type" @change="m.amount = suggest(m.type)"><option v-for="x in ['pay', 'deposit_in', 'deposit_out', 'deposit_keep', ...(isManager() ? ['refund'] : [])]" :key="x" :value="x">{{ t(`pay.${x}`) }}</option><optgroup :label="t('money.charges')"><option v-for="x in ['late', 'damage', 'cleaning', 'penalty', 'other']" :key="x" :value="`charge.${x}`">{{ t(`charge.${x}`) }}</option></optgroup></select></label>
+        <label class="field"><span>{{ t('f.pay_type') }}</span><select v-model="m.type" @change="m.amount = suggest(m.type)"><option v-for="x in ['pay', 'deposit_in', 'deposit_out', 'deposit_keep', ...(may('orders.refund') ? ['refund'] : [])]" :key="x" :value="x">{{ t(`pay.${x}`) }}</option><optgroup :label="t('money.charges')"><option v-for="x in ['late', 'damage', 'cleaning', 'penalty', 'other']" :key="x" :value="`charge.${x}`">{{ t(`charge.${x}`) }}</option></optgroup></select></label>
         <p class="small muted">{{ t(isCharge ? 'money.charge_note' : `pay.${m.type}_note`) }}</p>
         <label class="field"><span>{{ t('f.amount') }}</span><input v-model="m.amount" class="input" type="number" min="0.01" step="0.01" inputmode="decimal" required /></label>
         <label v-if="!isCharge && m.type !== 'deposit_keep'" class="field"><span>{{ t('f.method') }}</span><select v-model="m.method"><option v-for="x in METHODS" :key="x" :value="x">{{ t(`method.${x}`) }}</option></select></label>

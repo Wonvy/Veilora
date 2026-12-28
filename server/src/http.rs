@@ -12,7 +12,7 @@ use percent_encoding::percent_decode_str;
 use serde_json::{Value, json};
 
 use crate::app::{App, COOKIE, ROUTES, Route};
-use crate::auth::{self, User};
+use crate::auth::{self, Need, User};
 use crate::util::*;
 
 static WEB: Dir = include_dir!("$CARGO_MANIFEST_DIR/../web/dist");
@@ -160,9 +160,9 @@ async fn answer(app: Arc<App>, ip: IpAddr, req: axum::extract::Request) -> Res<R
     let token = cookie(h);
     let (a, t) = (app.clone(), token.clone());
     let user = blocking(move || auth::user(&a.db(), &t)).await?;
-    if let Some(role) = route.role {
+    if !matches!(route.need, Need::Open) {
         let u = user.as_ref().ok_or_else(|| fail("login_required").status(401))?;
-        if u.role < role {
+        if !u.allowed(route.need) {
             return Err(fail("forbidden").status(403));
         }
     }

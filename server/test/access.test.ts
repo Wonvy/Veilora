@@ -52,6 +52,6 @@ test('each person is shown around once', async () => {
   assert.equal(await toured(boss), false)
   assert.equal((await app.inject({ method: 'POST', url: '/api/me/toured', headers: boss })).statusCode, 200)
   assert.equal(await toured(boss), true)
-  assert.equal((await app.inject({ method: 'POST', url: '/api/users', payload: { username: 'guide', name: 'g', role: 'sales', password: 'test-only-password' }, headers: boss })).statusCode, 200)
+  assert.equal((await app.inject({ method: 'POST', url: '/api/users', payload: { username: 'guide', name: 'g', role_id: 3, password: 'test-only-password' }, headers: boss })).statusCode, 200)
   assert.equal(await toured(await enter('guide', 'test-only-password')), false)
 })

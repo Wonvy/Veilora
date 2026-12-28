@@ -8,7 +8,7 @@ import Modal from './components/Modal.vue'
 import { t } from './i18n'
 import { post } from './api'
 import { useSort } from './sort'
-import { app, asking, boot, isManager, isOwner, logoUrl, setTheme, theme, toasts } from './store'
+import { app, asking, boot, canOpen, firstPage, isOwner, logoUrl, may, roleName, setTheme, theme, toasts } from './store'
 import Tour from './components/Tour.vue'
 import ScanButton from './components/ScanButton.vue'
 import StatusBar from './components/StatusBar.vue'
@@ -22,22 +22,24 @@ const adding = ref(false)
 provide('add', () => (adding.value = true))
 const ordering = ref<{ customer?: any; product?: any } | null>(null)
 provide('order', (p = {}) => (ordering.value = p))
-const DAILY = [['/', 'home'], ['/customers', 'people'], ['/orders', 'orders', 'order'], ['/products', 'products', 'dress'], ['/calendar', 'calendar']]
+const DAILY = [['/', 'home'], ['/customers', 'people'], ['/fittings', 'fittings', 'fitting'], ['/orders', 'orders', 'order'], ['/products', 'products', 'dress'], ['/calendar', 'calendar']]
 // The daily pages can be put in any order.
 const { order: sorted, held, shift, on: sorting, click: dropped } = useSort('nav', DAILY.map(([p]) => p))
 const groups = computed(() => [
-  { name: '', items: sorted.value.map((p) => DAILY.find((x) => x[0] === p)!) },
-  { name: 'nav.insights', items: [['/board', 'board'], ['/graph', 'graph'], ...(isManager() ? [[app.partners.length ? '/commissions' : '/partners', 'partners', 'shop']] : [])] },
+  { name: '', items: sorted.value.filter(canOpen).map((p) => DAILY.find((x) => x[0] === p)!) },
+  { name: 'nav.insights', items: [['/board', 'board'], ['/graph', 'graph'], [app.partners.length ? '/commissions' : '/partners', 'partners', 'shop']].filter(([p]) => canOpen(p)) },
   { name: 'nav.system', items: [['/help', 'help'], ['/settings', 'settings']] },
-])
+].filter((g) => g.items.length))
+// Whoever signs in may land on a page that is not for them.
+watch(() => app.user, (u) => { if (u && !canOpen(route.path)) router.replace(firstPage()) })
 const nav = computed(() => groups.value.flatMap((g) => g.items))
 const THEMES = [['light', 'sun'], ['dark', 'moon'], ['system', 'screen']] as const
 const active = (p: string) => (p === '/' ? route.path === '/' : route.path.startsWith(p) || (['/commissions', '/partners'].includes(p) && ['/commissions', '/shops', '/partners'].includes(route.path)))
 // Another tab of the settings is still the same page: only what is beside the menu changes.
 const place = computed(() => (route.path.startsWith('/settings') ? '/settings' : route.path))
-const LISTS = ['/customers', '/orders', '/products']
+const LISTS = ['/customers', '/fittings', '/orders', '/products']
 const showSearch = computed(() => route.path === '/' || LISTS.includes(route.path))
-const hint = computed(() => t(route.path === '/orders' ? 'search.orders' : route.path === '/products' ? 'search.products' : 'search.hint'))
+const hint = computed(() => t(route.path === '/orders' ? 'search.orders' : route.path === '/products' ? 'search.products' : route.path === '/fittings' ? 'fit.find' : 'search.hint'))
 
 // New staff are shown around once, on the home page because everything it points at is there.
 const guiding = computed(() => !!app.user && !app.fresh && !app.toured && route.path === '/' && !adding.value && !ordering.value)
@@ -78,16 +80,17 @@ function search() {
       <RouterLink v-else-if="named" to="/" class="brand word">{{ app.branding.name }}</RouterLink>
       <RouterLink v-else-if="isOwner()" to="/settings/brand" class="brand add"><Icon name="plus" />{{ t('brand.upload') }}</RouterLink>
       <nav v-on="sorting" @click.capture="dropped"><template v-for="g in groups" :key="g.name"><p v-if="g.name" class="group">{{ t(g.name) }}</p><RouterLink v-for="[p, i, icon] in g.items" :key="p" :to="p" :data-tour="i" :data-sort="g.name ? undefined : p" :title="g.name ? undefined : t('nav.sort')" :aria-keyshortcuts="g.name ? undefined : 'Alt+ArrowUp Alt+ArrowDown'" :class="{ on: active(p), held: held === p }" :style="held === p ? { translate: `0 ${shift}px` } : undefined"><span class="ico"><Icon :name="icon ?? i" /></span><span class="name">{{ t(`nav.${i}`) }}</span></RouterLink></template></nav>
-      <div class="foot"><RouterLink to="/settings/me" class="me"><span class="face" aria-hidden="true">{{ [...app.user.name][0] }}</span><span class="who"><b>{{ app.user.name }}</b><span>{{ t(`role.${app.user.role}`) }}</span></span></RouterLink></div></div>
+      <div class="foot"><RouterLink to="/settings/me" class="me"><span class="who"><b>{{ app.user.name }}</b><span>{{ roleName({ code: app.user.role, name: app.user.role_name }) }}</span></span></RouterLink></div></div>
       <div class="edge" role="separator" aria-orientation="vertical" tabindex="0" :aria-label="t('resize')" :title="t('resize')" :aria-valuenow="side" aria-valuemin="190" aria-valuemax="380"
         @pointerdown="grab" @pointermove="drag" @lostpointercapture="resize(side)" @dblclick="resize(WIDTH)" @keydown.left.prevent="resize(side - 16)" @keydown.right.prevent="resize(side + 16)" />
     </aside>
     <div class="main">
       <header class="top" :class="{ plain: !showSearch }">
         <RouterLink to="/" class="mini"><img v-if="app.branding.logo" :src="logoUrl()" :alt="app.branding.name" /><template v-else-if="named">{{ app.branding.name }}</template></RouterLink>
-        <label class="search" data-tour="search"><Icon name="search" /><input v-model="q" type="search" :placeholder="hint" :aria-label="hint" autocomplete="off" @input="search" /></label>
+        <label v-if="may('customers.view') || LISTS.includes(route.path)" class="search" data-tour="search"><Icon name="search" /><input v-model="q" type="search" :placeholder="hint" :aria-label="hint" autocomplete="off" @input="search" /></label>
+        <span v-else class="grow" />
         <ScanButton data-tour="scan" />
-        <button class="btn" data-tour="add" @click="adding = true"><Icon name="plus" /><span class="long">{{ t('customer.add') }}</span></button>
+        <button v-if="may('customers.edit')" class="btn" data-tour="add" @click="adding = true"><Icon name="plus" /><span class="long">{{ t('customer.add') }}</span></button>
         <div class="themes" role="group" :aria-label="t('set.theme')"><button v-for="[x, icon] in THEMES" :key="x" type="button" :class="{ on: theme === x }" :aria-pressed="theme === x" :aria-label="t(`theme.${x}`)" :title="t(`theme.${x}`)" @click="setTheme(x)"><Icon :name="icon" /></button></div>
       </header>
       <main><RouterView :key="place" /></main>
@@ -136,8 +139,7 @@ aside nav a.held { position: relative; z-index: 1; border-color: var(--line); ba
 [data-sort] { -webkit-touch-callout: none; user-select: none; }
 aside nav a.on .ico { background: var(--surface); box-shadow: 0 0 0 1px var(--line); }
 .foot { flex: none; padding: 6px; border-radius: 16px; background: var(--bg); }
-.me { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 6px; border-radius: var(--r); color: var(--ink); } .me:hover { background: var(--surface); text-decoration: none; }
-.face { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: var(--fill); color: var(--on-fill); font-weight: 600; }
+.me { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 6px 10px; border-radius: var(--r); color: var(--ink); } .me:hover { background: var(--surface); text-decoration: none; }
 .who { display: grid; min-width: 0; line-height: 1.3; } .who > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .who span { color: var(--muted); font-size: 12px; }
 .themes { flex: none; display: flex; gap: 2px; padding: 3px; border-radius: var(--r); background: var(--sunken); }
 .themes button { display: grid; place-items: center; width: 32px; height: 30px; padding: 0; border: 0; border-radius: var(--r-s); background: none; color: var(--muted); transition: background .15s, color .15s; } .themes svg { width: 16px; height: 16px; }

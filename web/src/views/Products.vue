@@ -8,7 +8,7 @@ import Mark from '../components/Mark.vue'
 import Icon from '../components/Icon.vue'
 import { money, TYPES } from '../goods'
 import { t } from '../i18n'
-import { isManager, useLoad } from '../store'
+import { may, useLoad } from '../store'
 const route = useRoute(), router = useRouter()
 const qs = () => new URLSearchParams(Object.entries(route.query).filter(([, v]) => v) as [string, string][])
 const { data, error, load } = useLoad(() => get(`/api/products?${qs()}`))
@@ -23,7 +23,7 @@ const filtered = computed(() => ['q', 'type', 'state', 'from', 'low'].some(val))
 </script>
 <template>
   <div class="page">
-    <div class="row between"><h1>{{ t('nav.products') }} <span v-if="data" class="muted num total">{{ data.total }}</span></h1><button v-if="isManager()" class="btn main" @click="adding = true">{{ t('product.add') }}</button></div>
+    <div class="row between"><h1>{{ t('nav.products') }} <span v-if="data" class="muted num total">{{ data.total }}</span></h1><button v-if="may('products.edit')" class="btn main" @click="adding = true">{{ t('product.add') }}</button></div>
     <div class="row filters"><select :value="val('type')" :aria-label="t('f.product_type')" @change="set({ type: pick($event) })"><option value="">{{ t('f.product_type') }}</option><option v-for="x in TYPES" :key="x" :value="x">{{ t(`ptype.${x}`) }}</option></select>
       <select :value="val('state')" :aria-label="t('f.state')" @change="set({ state: pick($event) })"><option value="">{{ t('products.current') }}</option><option v-for="x in ['active', 'maintenance', 'sold', 'retired']" :key="x" :value="x">{{ t(`pstate.${x}`) }}</option></select>
       <span class="row span"><span class="small muted">{{ t('products.free_on') }}</span><DateInput :model-value="val('from')" :label="t('f.pickup_date')" @update:model-value="setFrom" /><DateInput v-if="val('from')" :model-value="val('to')" :min="val('from')" :label="t('f.return_date')" @update:model-value="set({ to: $event })" /></span>

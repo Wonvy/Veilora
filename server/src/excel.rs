@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::io::Cursor;
 
+use chrono::Datelike;
 use calamine::{Data, Reader, Xlsx};
 use regex_lite::Regex;
 use rust_xlsxwriter::{Format, Workbook};
@@ -9,6 +10,7 @@ use serde_json::{Value, json};
 use crate::auth::User;
 use crate::customers::{self, CustomerData, STAGES};
 use crate::db::Store;
+use crate::fittings::{self, Old, read_time};
 use crate::{p, partners};
 use crate::util::*;
 
@@ -361,6 +363,7 @@ const P_STATE: &str = "active=正常 maintenance=维护中 retired=已下架";
 const O_STATE: &str = "booked=已预订 out=已取走 settle=待结清 done=已完成 cancelled=已取消";
 const PAY: &str = "pay=收款 refund=退款 deposit_in=收押金 deposit_out=退押金 deposit_keep=押金抵扣";
 const METHOD: &str = "cash=现金 wechat=微信 alipay=支付宝 card=银行卡 other=其他";
+const FITTING: &str = "booked=已约 done=已到店 won=已成交 tried=C单（试纱未订） left=网邀C单（未试纱） noshow=没到店 cancelled=已取消";
 const COMMISSION: &str = "lead=有效客资 deal=成交";
 const CHARGE: &str = "late=逾期费 damage=赔偿 cleaning=清洗费 penalty=违约金 other=其他";
 
@@ -381,6 +384,110 @@ fn commission_sheet(wb: &mut Workbook, rows: Vec<Row>) -> Res<()> {
             r
         }).collect())
 }
+fn fitting_sheet(wb: &mut Workbook, rows: Vec<Row>) -> Res<()> {
+    sheet(wb, "试纱", &[("日期", "date", 12.0), ("星期", "weekday", 8.0), ("姓名", "name", 14.0), ("电话", "phone", 16.0), ("婚期", "wedding_date", 12.0), ("渠道", "channel", 12.0), ("试纱时间", "time", 10.0), ("报备人", "reporter", 12.0), ("礼服师", "stylist", 12.0), ("备注", "note", 40.0), ("结果", "result", 18.0)],
+        rows.into_iter().map(|mut f| {
+            let weekday = day(f.s("date")).map_or("", |d| ["周一", "周二", "周三", "周四", "周五", "周六", "周日"][d.weekday().num_days_from_monday() as usize]);
+            let time = fittings::time_word(f.s("time")).to_string();
+            let mut set = vec![("weekday", json!(weekday)), ("time", json!(time)), ("result", word(FITTING, f.s("result")))];
+            if f.truthy("wedding_tbd") {
+                set.push(("wedding_date", json!("未定")));
+            }
+            if f.at("reporter").is_null() {
+                set.push(("reporter", f.at("reporter_name").clone()));
+            }
+            for (k, v) in set {
+                f.insert(k.into(), v);
+            }
+            f
+        }).collect())
+}
+pub fn fitting_file(rows: Vec<Row>) -> Res<Vec<u8>> {
+    let mut wb = Workbook::new();
+    fitting_sheet(&mut wb, rows)?;
+    wb.save_to_buffer().map_err(AppError::internal)
+}
+
+/// A date that may lack its year, or half of it: 12月1日, 12.1, 27.1.17.
+fn loose_date(text: &str, year: i32) -> Option<String> {
+    let s = trim(text);
+    parse_date(s).or_else(|| {
+        let n: Vec<&str> = s.split(|c: char| !c.is_ascii_digit()).filter(|x| !x.is_empty()).collect();
+        if !s.starts_with(|c: char| c.is_ascii_digit()) || s.chars().any(|c| !(c.is_ascii_digit() || ".-/月日号年 ".contains(c))) {
+            return None;
+        }
+        match n[..] {
+            [m, d] if m.len() <= 2 && d.len() <= 2 => parse_date(&format!("{year}-{m}-{d}")),
+            [y, m, d] if y.len() == 2 => parse_date(&format!("20{y}-{m}-{d}")),
+            _ => None,
+        }
+    })
+}
+/// The shop's own table: one sheet for each month, a title above the headers, the day written once for all its rows,
+/// and a name in pink for a client who tried on and left, or in blue for one who only had a look.
+pub fn read_fittings(data: &[u8]) -> Res<Vec<Old>> {
+    let bad = || fail("bad_file");
+    if !data.starts_with(b"PK") {
+        return Err(bad());
+    }
+    let mut wb: Xlsx<_> = Xlsx::new(Cursor::new(data)).map_err(|_| bad())?;
+    let mut out = vec![];
+    for name in wb.sheet_names() {
+        let Ok(range) = wb.worksheet_range(&name) else { continue };
+        let Some((top, left)) = range.start() else { continue };
+        // Without its colors the table is still worth reading.
+        let styles = wb.worksheet_style(&name).ok();
+        let text = |v: &Data| match v {
+            Data::DateTime(d) if d.is_datetime() && d.as_f64() < 1.0 => {
+                let m = (d.as_f64() * 1440.0).round() as i64;
+                format!("{:02}:{:02}", m / 60, m % 60)
+            }
+            v => cell_text(v),
+        };
+        let rows: Vec<Vec<String>> = range.rows().map(|r| r.iter().take(60).map(text).collect()).collect();
+        let Some(head) = rows.iter().take(10).position(|r| r.iter().any(|c| c.contains("姓名")) && r.iter().any(|c| c.contains("时间") || c.contains("日期"))) else { continue };
+        let title = rows[..head].iter().flatten().chain([&name]).cloned().collect::<Vec<_>>().join(" ");
+        let year = Regex::new("20[0-9][0-9]").ok().and_then(|r| r.find(&title).and_then(|m| m.as_str().parse().ok())).unwrap_or_else(|| today()[..4].parse().unwrap_or(2026));
+        let find = |words: &[&str]| rows[head].iter().position(|h| words.iter().any(|w| h.contains(w)));
+        let time = find(&["试纱时间", "预约时间", "到店时间"]);
+        // Which of 时间 and 日期 holds the date and which the day of the week differs from shop to shop.
+        let Some(date) = (0..rows[head].len()).find(|i| Some(*i) != time && ["时间", "日期"].iter().any(|w| rows[head][*i].contains(w)) && rows[head + 1..].iter().any(|r| loose_date(&r[*i], year).is_some())) else { continue };
+        let cols = [find(&["姓名"]), find(&["电话", "手机"]), find(&["婚期"]), find(&["渠道", "来源"]), time, find(&["报备"]), find(&["礼服师"]), find(&["备注"])];
+        let mut at = None;
+        for (n, r) in rows.iter().enumerate().skip(head + 1) {
+            at = loose_date(&r[date], year).or(at);
+            let Some(on) = &at else { continue };
+            let [name, phone, wedding, channel, time, reporter, stylist, note] = cols.map(|c| c.map_or("", |c| r[c].as_str()));
+            if name.is_empty() && note.is_empty() {
+                continue;
+            }
+            let mut notes = vec![note.to_string()];
+            let number = normalize_phone(phone);
+            let number = if check_phone(&number).is_ok() { number } else { notes.push(format!("电话：{phone}")); String::new() };
+            let wedding_date = loose_date(wedding, year);
+            let tbd = wedding.contains("未定");
+            if wedding_date.is_none() && !tbd && !wedding.is_empty() {
+                notes.push(format!("婚期：{wedding}"));
+            }
+            let clock = read_time(time).unwrap_or_else(|| { notes.push(format!("时间：{time}")); String::new() });
+            let color = cols[0].and_then(|c| styles.as_ref()?.get((top + n as u32, left + c as u32))?.fill.as_ref()?.get_color());
+            let result = match color.map(|c| (c.red as i32, c.green as i32, c.blue as i32)) {
+                Some((r, g, b)) if r > g + 20 && b >= g && g > 80 => "tried",
+                Some((r, g, b)) if b > r + 20 && b >= g => "left",
+                // What is over needs no more looking after.
+                _ if *on < today() => "done",
+                _ => "booked",
+            };
+            let cut = |s: &str, max: usize| s.chars().take(max).collect::<String>();
+            out.push(Old { date: on.clone(), time: clock, name: cut(name, 60), phone: number, wedding: wedding_date, tbd, channel: cut(channel, 30), reporter: cut(reporter, 60), stylist: cut(stylist, 60), note: cut(notes.join(" ").trim(), 500), result });
+            if out.len() > MAX_ROWS {
+                return Err(fail("too_many_rows").with(json!({ "max": MAX_ROWS })));
+            }
+        }
+    }
+    if out.is_empty() { Err(fail("no_fittings")) } else { Ok(out) }
+}
+
 /// Only the commissions being looked at, to hand to the partner shop.
 pub fn commission_file(s: &Store, q: &Row) -> Res<Vec<u8>> {
     let mut wb = Workbook::new();
@@ -388,7 +495,7 @@ pub fn commission_file(s: &Store, q: &Row) -> Res<Vec<u8>> {
     wb.save_to_buffer().map_err(AppError::internal)
 }
 
-pub fn workbook(s: &Store) -> Res<Vec<u8>> {
+pub fn workbook(s: &Store, with_fittings: bool) -> Res<Vec<u8>> {
     let mut wb = Workbook::new();
     // Replaces codes by words, cents by yuan and stored moments by local time.
     let tidy = |mut r: Row, words: &[(&str, &str)], money: &[&str]| -> Row {
@@ -477,6 +584,9 @@ pub fn workbook(s: &Store) -> Res<Vec<u8>> {
             r.insert("status".into(), status.into());
             r
         }).collect())?;
+    if with_fittings {
+        fitting_sheet(&mut wb, fittings::all_rows(s, "")?)?;
+    }
     commission_sheet(&mut wb, partners::commissions(s, &Row::from_iter([("show".to_string(), json!("all"))]))?)?;
     wb.save_to_buffer().map_err(AppError::internal)
 }

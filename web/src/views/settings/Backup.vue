@@ -24,6 +24,8 @@ function upload(e: Event) {
   <template v-if="data">
     <section class="panel pad row between"><p v-if="data.status" :class="data.status.ok && data.status.copy !== 'failed' ? '' : 'bad'">{{ t(!data.status.ok ? 'backup.failed' : data.status.copy === 'failed' ? 'backup.copy_failed' : 'backup.last', { time: dateTime(data.status.at) }) }}<br v-if="data.status.error" /><span class="small">{{ data.status.error }}</span></p><p v-else>{{ t('backup.never') }}</p>
       <button class="btn main" :disabled="busy" @click="now">{{ t('backup.now') }}</button></section>
+    <section v-if="data.photos.count" class="panel pad"><p>{{ t('backup.photos', { n: data.photos.count }) }}<template v-if="data.photos.copying"> · {{ t('backup.photos_copying') }}</template></p><p v-if="data.photos.missing" class="bad">{{ t('backup.photos_missing', { n: data.photos.missing }) }}</p>
+      <p v-if="data.photos.error" class="bad">{{ t('backup.photos_failed') }}<br /><span class="small">{{ data.photos.error }}</span></p><p v-else-if="!data.config.dir" class="small bad">{{ t('backup.photos_here_only') }}</p></section>
     <form class="panel pad stack" @submit.prevent="save"><h2>{{ t('backup.auto') }}</h2><div class="grid2">
       <label class="field"><span>{{ t('f.hours') }}</span><select v-model="f.hours"><option v-for="h in [6, 12, 24, 168, 0]" :key="h" :value="h">{{ t(`backup.every_${h}`) }}</option></select></label>
       <label class="field"><span>{{ t('f.keep') }}</span><input v-model="f.keep" class="input" type="number" min="3" max="365" required /></label></div>

@@ -3,7 +3,7 @@ import { computed, defineAsyncComponent, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import Icon from '../components/Icon.vue'
 import { t } from '../i18n'
-import { app, isManager, isOwner } from '../store'
+import { app, canOpen, settingsTabs } from '../store'
 const LOAD: Record<string, () => Promise<any>> = {
   me: () => import('./settings/Me.vue'), access: () => import('./settings/Access.vue'),
   lists: () => import('./settings/Lists.vue'), data: () => import('./settings/Data.vue'),
@@ -15,7 +15,7 @@ const LOAD: Record<string, () => Promise<any>> = {
 }
 const C = Object.fromEntries(Object.entries(LOAD).map(([k, f]) => [k, defineAsyncComponent(f)]))
 const route = useRoute()
-const tabs = computed(() => ['me', 'access', ...(isManager() ? ['lists', 'data'] : []), ...(isOwner() ? ['users', 'rental', 'brand', 'languages', 'backup', 'update', 'audit'] : [])])
+const tabs = computed(settingsTabs)
 const chosen = computed(() => tabs.value.includes(String(route.params.tab)))
 const tab = computed(() => (chosen.value ? String(route.params.tab) : 'me'))
 // Fetched ahead, so a tab never opens empty first.
@@ -25,11 +25,11 @@ onMounted(() => tabs.value.forEach((x) => LOAD[x]().catch(() => {})))
   <div class="page" :class="{ chosen }">
     <h1 class="t">{{ t('nav.settings') }}</h1>
     <div class="cols">
-      <nav class="menu panel"><RouterLink v-if="isManager()" :to="app.partners.length ? '/commissions' : '/partners'" class="item help"><span class="grow">{{ t('nav.partners') }}</span><Icon name="next" /></RouterLink>
+      <nav class="menu panel"><RouterLink v-if="canOpen('/partners')" :to="app.partners.length ? '/commissions' : '/partners'" class="item help"><span class="grow">{{ t('nav.partners') }}</span><Icon name="next" /></RouterLink>
         <RouterLink v-for="x in tabs" :key="x" :to="`/settings/${x}`" class="item" :class="{ on: x === tab }"><span class="grow">{{ t(`set.${x}`) }}<span v-if="x === 'update' && app.update" class="chip c-red new">{{ t('update.new') }}</span></span><Icon name="next" /></RouterLink>
-        <RouterLink to="/board" class="item help"><span class="grow">{{ t('nav.board') }}</span><Icon name="next" /></RouterLink>
-        <RouterLink to="/graph" class="item help"><span class="grow">{{ t('nav.graph') }}</span><Icon name="next" /></RouterLink>
-        <RouterLink v-if="isManager()" to="/rewards" class="item help"><span class="grow">{{ t('nav.rewards') }}</span><Icon name="next" /></RouterLink>
+        <RouterLink v-if="canOpen('/board')" to="/board" class="item help"><span class="grow">{{ t('nav.board') }}</span><Icon name="next" /></RouterLink>
+        <RouterLink v-if="canOpen('/graph')" to="/graph" class="item help"><span class="grow">{{ t('nav.graph') }}</span><Icon name="next" /></RouterLink>
+        <RouterLink v-if="canOpen('/rewards')" to="/rewards" class="item help"><span class="grow">{{ t('nav.rewards') }}</span><Icon name="next" /></RouterLink>
         <RouterLink to="/help" class="item help"><span class="grow">{{ t('nav.help') }}</span><Icon name="next" /></RouterLink><p class="small muted ver">v{{ app.version }}</p></nav>
       <section class="stack content"><RouterLink to="/settings" class="back"><Icon name="back" />{{ t('nav.settings') }}</RouterLink><h2 class="h">{{ t(`set.${tab}`) }}</h2><component :is="C[tab]" /></section>
     </div>

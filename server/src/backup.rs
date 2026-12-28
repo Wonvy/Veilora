@@ -8,13 +8,14 @@ use serde_json::{Value, json};
 use crate::db::{APPLICATION_ID, SCHEMA_VERSION, Store};
 use crate::excel;
 use crate::p;
+use crate::photos;
 use crate::util::*;
 
 fn is_backup(name: &str) -> bool {
     static NAME: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| Regex::new(r"^veilora-\d{8}-\d{6}-\d{3}(-before-restore|-before-update)?\.(db|xlsx)$").expect("valid pattern"));
     NAME.is_match(name)
 }
-fn names(dir: &Path) -> Res<Vec<String>> {
+pub fn names(dir: &Path) -> Res<Vec<String>> {
     let mut all: Vec<String> = fs::read_dir(dir)?.filter_map(|f| f.ok()?.file_name().into_string().ok()).filter(|n| is_backup(n)).collect();
     all.sort_by(|a, b| b.cmp(a));
     Ok(all)
@@ -92,10 +93,14 @@ fn make(s: &Store, base: &str) -> Res<Option<Res<()>>> {
     fs::rename(&tmp, d.join(&files[0]))?;
     if c.is_true("excel") {
         files.push(format!("{base}.xlsx"));
-        fs::write(&tmp, excel::workbook(s)?)?;
+        fs::write(&tmp, excel::workbook(s, true)?)?;
         fs::rename(&tmp, d.join(&files[1]))?;
     }
     prune(&d, keep)?;
+    // The backup is good without this; what is left over is looked at again next time.
+    if let Err(e) = photos::tidy(s, &d) {
+        eprintln!("photos: {}", e.cause);
+    }
     if c.s("dir").is_empty() {
         return Ok(None);
     }
@@ -120,16 +125,20 @@ fn prune(dir: &Path, keep: usize) -> Res<()> {
     Ok(())
 }
 
-pub fn tick(s: &Store) -> Res<()> {
+/// Tells whether a backup was made.
+pub fn tick(s: &Store) -> Res<bool> {
     let hours = config(s)?.i("hours");
     let last = status(s)?;
     let waited = chrono::Utc::now().timestamp_millis() - millis(last["at"].as_str().unwrap_or(""));
     // A failed run is retried on the next tick rather than after the whole interval.
-    if hours > 0 && (last["ok"] != true || waited >= hours * 3_600_000) {
+    let due = hours > 0 && (last["ok"] != true || waited >= hours * 3_600_000);
+    if due {
         create(s, "")?;
     }
-    Ok(())
+    Ok(due)
 }
+
+pub const OWNERS: &str = "SELECT COUNT(*) FROM users u JOIN roles r ON r.id=u.role_id WHERE r.code='owner' AND u.active=1";
 
 /// Refuses anything that is not a complete Veilora database with an owner who can sign in.
 fn check(file: &Path) -> Res<()> {
@@ -143,7 +152,8 @@ fn check(file: &Path) -> Res<()> {
     if number("PRAGMA user_version")? > SCHEMA_VERSION {
         return Err(fail("backup_newer"));
     }
-    if number("SELECT COUNT(*) FROM users WHERE role='owner' AND active=1")? == 0 {
+    let owners = if number("PRAGMA user_version")? < 6 { "SELECT COUNT(*) FROM users WHERE role='owner' AND active=1" } else { OWNERS };
+    if number(owners)? == 0 {
         return Err(fail("bad_backup"));
     }
     Ok(())

@@ -3,7 +3,7 @@ import { inject } from 'vue'
 import { get } from '../api'
 import Chips from '../components/Chips.vue'
 import { appointment, date, dateTime, dayLabel, t } from '../i18n'
-import { useLoad } from '../store'
+import { may, useLoad } from '../store'
 const { data, error } = useLoad(() => get('/api/home'))
 const add = inject<() => void>('add')!
 </script>
@@ -20,7 +20,7 @@ const add = inject<() => void>('add')!
         <section class="panel">
           <header><h2>{{ t('home.recent') }}</h2></header>
           <ul class="list"><li v-for="c in data.recent" :key="c.id"><RouterLink class="item" :to="`/customers/${c.id}`"><span class="grow"><b>{{ c.name }}</b><br /><Chips :stage="c.stage" /></span><span class="small muted num">{{ dateTime(c.created_at) }}</span></RouterLink></li></ul>
-          <div v-if="!data.recent.length" class="empty stack"><p>{{ t('customers.none') }}</p><p><button class="btn main" @click="add">{{ t('customer.add') }}</button></p></div>
+          <div v-if="!data.recent.length" class="empty stack"><p>{{ t('customers.none') }}</p><p v-if="may('customers.edit')"><button class="btn main" @click="add">{{ t('customer.add') }}</button></p></div>
         </section>
       </div>
       <div class="stack">

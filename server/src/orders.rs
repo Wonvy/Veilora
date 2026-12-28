@@ -302,7 +302,7 @@ pub fn pay(s: &Store, u: &User, id: i64, body: &Value) -> Res {
         if amount == 0 {
             return Err(field("invalid_field", "amount"));
         }
-        if kind == "refund" && u.sales() {
+        if kind == "refund" && !u.may("orders.refund") {
             return Err(fail("forbidden").status(403));
         }
         let max = match kind {
@@ -367,7 +367,7 @@ fn digits(t: &str) -> Option<String> {
 }
 pub fn filter(u: &User, q: &Row) -> Res<(String, Vec<Sql>)> {
     let (mut w, mut p) = (vec!["1=1".to_string()], p![]);
-    if u.sales() {
+    if u.own_only() {
         w.push("c.owner_id=?".into());
         p.extend(p![u.id]);
     }
@@ -378,8 +378,9 @@ pub fn filter(u: &User, q: &Row) -> Res<(String, Vec<Sql>)> {
             "EXISTS (SELECT 1 FROM order_items i JOIN products g ON g.id=i.product_id WHERE i.order_id=o.id AND (g.code LIKE ? ESCAPE '\\' OR g.name LIKE ? ESCAPE '\\'))"];
         p.extend(p![&l, &l, &l, &l]);
         if let Some(d) = digits(&t) {
-            parts.push("c.phone LIKE ?");
-            p.extend(p![format!("%{d}%")]);
+            let (part, value) = customers::phone_match(u, &d);
+            parts.push(part);
+            p.extend(p![value]);
         }
         let py = pinyin_query(&t);
         if !py.is_empty() && py.bytes().all(|b| b.is_ascii_lowercase()) {
@@ -499,19 +500,23 @@ pub fn appoint(s: &Store, u: &User, body: &Value, id: Option<i64>) -> Res<()> {
     })
 }
 
-pub fn for_customer(s: &Store, id: i64) -> Res<Row> {
+pub fn for_customer(s: &Store, u: &User, id: i64) -> Res<Row> {
+    let of_orders = |sql: &str| if u.may("orders.view") { s.all(sql, p![id]) } else { Ok(vec![]) };
     Ok(Row::from_iter([
-        ("orders".to_string(), json!(s.all("SELECT id,no,status,pickup_date,return_date,due,paid,held FROM orders WHERE customer_id=? ORDER BY id DESC", p![id])?)),
+        ("orders".to_string(), json!(of_orders("SELECT id,no,status,pickup_date,return_date,due,paid,held FROM orders WHERE customer_id=? ORDER BY id DESC")?)),
         ("appointments".to_string(), json!(s.all("SELECT * FROM appointments WHERE customer_id=? ORDER BY date DESC,time DESC", p![id])?)),
-        ("rewards".to_string(), json!(s.all("SELECT r.*,c.name AS customer_name FROM rewards r JOIN customers c ON c.id=r.customer_id WHERE r.referrer_id=? ORDER BY r.id DESC", p![id])?)),
+        ("rewards".to_string(), json!(of_orders("SELECT r.*,c.name AS customer_name FROM rewards r JOIN customers c ON c.id=r.customer_id WHERE r.referrer_id=? ORDER BY r.id DESC")?)),
     ]))
 }
 
 pub fn calendar(s: &Store, u: &User, from: &str, to: &str) -> Res<Vec<Row>> {
-    let mine = if u.sales() { "AND c.owner_id=?" } else { "" };
-    let p = || -> Vec<Sql> { if u.sales() { p![from, to, u.id] } else { p![from, to] } };
+    let mine = if u.own_only() { "AND c.owner_id=?" } else { "" };
+    let p = || -> Vec<Sql> { if u.own_only() { p![from, to, u.id] } else { p![from, to] } };
     let mut all = s.all(&format!("SELECT c.id,c.name,a.date,a.time,a.type AS appointment,'appointment' AS type,c.stage FROM appointments a JOIN customers c ON c.id=a.customer_id
       WHERE a.status='booked' AND c.deleted_at IS NULL AND a.date BETWEEN ? AND ? {mine} ORDER BY a.date,a.time"), p())?;
+    if !u.may("orders.view") {
+        return Ok(all);
+    }
     for (kind, col, states) in [("pickup", "pickup_date", "'booked'"), ("return", "return_date", "'booked','out'")] {
         all.extend(s.all(&format!("SELECT o.id,c.name,o.{col} AS date,'{kind}' AS type,1 AS is_order FROM orders o JOIN customers c ON c.id=o.customer_id
           WHERE o.status IN ({states}) AND o.{col} BETWEEN ? AND ? {mine}

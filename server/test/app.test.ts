@@ -32,7 +32,7 @@ const search = async (q: string, cookie = owner) =>
 before(async () => {
   assert.equal((await call('POST', '/api/setup', { username: 'x', name: 'x', password: PW }, { ip: '192.168.1.9' })).status, 403)
   owner = (await call('POST', '/api/setup', { username: 'boss', name: '老板', password: PW })).cookie
-  for (const n of ['ann', 'bob']) await call('POST', '/api/users', { username: n, name: n, role: 'sales', password: PW }, { cookie: owner })
+  for (const n of ['ann', 'bob']) await call('POST', '/api/users', { username: n, name: n, role_id: 3, password: PW }, { cookie: owner })
   ann = await login('ann')
   bob = await login('bob')
 })
@@ -201,7 +201,7 @@ test('Excel import: preview equals result, links later rows, reports problems', 
   assert.equal((await call('POST', '/api/import/read', Buffer.from([0xd0, 0xcf, 0x11]), { cookie: owner })).json.code, 'bad_file')
   const exp = new ExcelJS.Workbook()
   await exp.xlsx.load((await call('GET', '/api/export', undefined, { cookie: owner })).raw as any)
-  assert.deepEqual(exp.worksheets.map((w) => w.name), ['客户', '客户关系', '商品', '订单', '收退款', '附加费用', '介绍奖励', '合作店佣金'])
+  assert.deepEqual(exp.worksheets.map((w) => w.name), ['客户', '客户关系', '商品', '订单', '收退款', '附加费用', '介绍奖励', '试纱', '合作店佣金'])
 })
 
 test('branding and languages', async () => {
@@ -234,7 +234,7 @@ test('login lockout', async () => {
 
 test('the last owner cannot be removed', async () => {
   const boss = store.get("SELECT id FROM users WHERE username='boss'")!.id
-  assert.equal((await call('PATCH', `/api/users/${boss}`, { role: 'sales' }, { cookie: owner })).json.code, 'last_owner')
+  assert.equal((await call('PATCH', `/api/users/${boss}`, { role_id: 3 }, { cookie: owner })).json.code, 'last_owner')
 })
 
 test('scheduled backup, extra copy, pruning and restore', async () => {

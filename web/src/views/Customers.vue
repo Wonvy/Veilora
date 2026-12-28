@@ -2,6 +2,7 @@
 import { computed, inject, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api, get, post } from '../api'
+import AlsoFound from '../components/AlsoFound.vue'
 import AppointmentForm from '../components/AppointmentForm.vue'
 import Chips from '../components/Chips.vue'
 import ContextMenu, { type Action } from '../components/ContextMenu.vue'
@@ -13,13 +14,15 @@ import { columns, isUsual, offered, toggleColumn, usualColumns } from '../column
 import { copy } from '../copy'
 import { iso } from '../days'
 import { date, dateTime, periodLabel, t } from '../i18n'
+import type { Origin } from '../origins'
 import { matchAt } from '../search'
-import { app, ask, isManager, MOST, picked, sourceName, STAGES, toast, useAction, useLoad } from '../store'
+import { app, ask, may, MOST, picked, sourceName, STAGES, toast, useAction, useLoad } from '../store'
 const route = useRoute(), router = useRouter()
 const qs = () => new URLSearchParams(Object.entries(route.query).filter(([, v]) => v) as [string, string][])
 const { data, error, load } = useLoad(() => get(`/api/customers?${qs()}`))
 watch(() => route.query, () => route.path === '/customers' && load())
 const set = (k: string, v: string) => router.replace({ query: { ...route.query, [k]: v || undefined, ...(k !== 'page' && { page: undefined }) } })
+const taking = ref<Origin | null>(null)
 const val = (k: string) => String(route.query[k] ?? '')
 /** Matches in fields the list does not normally show, so it is clear why a client was found. */
 const also = (c: any) => [['f.partner_name', c.partner_name, c.partner_span], ['f.wechat', c.wechat]].filter(([, v, span]) => v && val('q') && (span || matchAt(v, val('q')))) as [string, string, [number, number]?][]
@@ -54,7 +57,7 @@ const stop = () => { many.value = false; picked.clear() }
 const editing = ref<any>(null), visiting = ref(0), merging = ref(0)
 const visit = (c: any) => router.push(`/customers/${c.id}`)
 const edit = (c: any) => run(async () => (editing.value = await get(`/api/customers/${c.id}`)))
-const enter = (c: any) => { if (choosing.value) toggle(c.id); else if (val('deleted')) visit(c); else edit(c) }
+const enter = (c: any) => { if (choosing.value) toggle(c.id); else if (val('deleted') || !may('customers.edit')) visit(c); else edit(c) }
 /** The name is still a link, so that Ctrl or the middle button opens the client's page in a new tab. */
 const follow = (c: any, e: MouseEvent) => { if (!choosing.value && (e.ctrlKey || e.metaKey || e.shiftKey)) return; e.preventDefault(); enter(c) }
 const newOrder = inject<(p?: any) => void>('order')!
@@ -67,11 +70,11 @@ function actions(c: any): Action[][] {
   const show = { label: t('customer.open'), run: () => visit(c) }
   if (val('deleted')) return [[show, { label: t('restore'), run: () => restore(c) }]]
   return [
-    [{ label: t('edit'), run: () => edit(c) }, show],
-    [{ label: t('order.add'), run: () => newOrder({ customer: c }) }, { label: t('appt.add'), run: () => (visiting.value = c.id) }, { label: t('nav.graph'), run: () => router.push(`/graph?focus=${c.id}`) }],
+    [...(may('customers.edit') ? [{ label: t('edit'), run: () => edit(c) }] : []), show],
+    [...(may('orders.edit') ? [{ label: t('order.add'), run: () => newOrder({ customer: c }) }] : []), ...(may('customers.edit') ? [{ label: t('appt.add'), run: () => (visiting.value = c.id) }] : []), { label: t('nav.graph'), run: () => router.push(`/graph?focus=${c.id}`) }],
     [...(c.phone && !c.phone_masked ? [{ label: t('customer.copy_phone'), run: () => copy(c.phone) }] : []), ...(c.wechat ? [{ label: t('customer.copy_wechat'), run: () => copy(c.wechat) }] : [])],
     [...(choosing.value ? [] : [{ label: t('pick.start'), run: () => { many.value = true; add([c.id]) } }]), { label: t('print.do'), run: () => router.push(`/print?ids=${c.id}`) }],
-    isManager() ? [{ label: t('merge.do'), run: () => (merging.value = c.id) }, { label: t('delete'), run: () => remove(c), danger: true }] : [],
+    [...(may('customers.merge') ? [{ label: t('merge.do'), run: () => (merging.value = c.id) }] : []), ...(may('customers.delete') ? [{ label: t('delete'), run: () => remove(c), danger: true }] : [])],
   ]
 }
 function rightClick(c: any, e: MouseEvent) {
@@ -93,7 +96,7 @@ const DATES: Record<string, string> = { wedding: 'wedding_date', created: 'added
 const dating = ref<{ id: number; key: string } | null>(null)
 const dayOf = (c: any, k: string) => (k === 'created' ? iso(new Date(c.created_at)) : c.wedding_date)
 const isDating = (c: any, k: string) => dating.value?.id === c.id && dating.value?.key === k
-const fixed = computed(() => choosing.value || !!val('deleted'))
+const fixed = computed(() => choosing.value || !!val('deleted') || !may('customers.edit'))
 async function setDate(c: any, k: string, v: string) {
   if (k === 'created' && !v) return
   dating.value = null
@@ -113,7 +116,7 @@ function arrange(e: MouseEvent) {
 <template>
   <div class="page">
     <div class="row between"><h1>{{ t(val('deleted') ? 'customers.deleted' : 'nav.people') }} <span v-if="data" class="muted num total">{{ data.total }}</span></h1>
-      <span class="row"><RouterLink v-if="isManager() && !val('deleted')" to="/duplicates" class="btn">{{ t('dup.title') }}</RouterLink>
+      <span class="row"><RouterLink v-if="may('customers.merge') && !val('deleted')" to="/duplicates" class="btn">{{ t('dup.title') }}</RouterLink>
       <button v-if="data?.items.length && !val('deleted')" class="btn" :aria-pressed="choosing" @click="many ? stop() : (many = true)">{{ t(choosing ? 'pick.done' : 'pick.start') }}</button>
       <button v-if="data?.items.length" class="btn desk" @click="arrange">{{ t('columns.title') }}</button>
       <button class="btn fold-btn" :aria-expanded="open" @click="open = !open">{{ t('filter') }}<b v-if="count" class="num">{{ count }}</b></button></span></div>
@@ -122,12 +125,12 @@ function arrange(e: MouseEvent) {
       <select :value="val('source')" :aria-label="t('f.source_id')" @change="set('source', pick($event))"><option value="">{{ t('f.source_id') }}</option><option value="none">{{ t('board.no_source') }}</option><option v-for="s in app.sources" :key="s.id" :value="s.id">{{ sourceName(s) }}</option></select>
       <select v-if="app.partners.length" :value="val('partner')" :aria-label="t('f.partner_shop')" @change="setShop(pick($event))"><option value="">{{ t('f.partner_shop') }}</option><option v-for="p in app.partners" :key="p.id" :value="p.id">{{ p.name }}</option></select>
       <select v-if="shop" :value="val('partner_staff')" :aria-label="t('f.partner_staff_id')" @change="set('partner_staff', pick($event))"><option value="">{{ t('f.partner_staff_id') }}</option><option value="none">{{ t('shops.no_staff') }}</option><option v-for="x in shop.staff" :key="x.id" :value="x.id">{{ x.name }}</option></select>
-      <select v-if="isManager()" :value="val('owner')" :aria-label="t('f.owner_id')" @change="set('owner', pick($event))"><option value="">{{ t('f.owner_id') }}</option><option value="none">{{ t('unassigned') }}</option><option v-for="u in app.users" :key="u.id" :value="u.id">{{ u.name }}</option></select>
-      <select v-if="isManager()" :value="val('creator')" :aria-label="t('f.creator')" @change="set('creator', pick($event))"><option value="">{{ t('f.creator') }}</option><option v-for="u in app.users" :key="u.id" :value="u.id">{{ u.name }}</option></select>
+      <select v-if="may('customers.all')" :value="val('owner')" :aria-label="t('f.owner_id')" @change="set('owner', pick($event))"><option value="">{{ t('f.owner_id') }}</option><option value="none">{{ t('unassigned') }}</option><option v-for="u in app.users" :key="u.id" :value="u.id">{{ u.name }}</option></select>
+      <select v-if="may('customers.all')" :value="val('creator')" :aria-label="t('f.creator')" @change="set('creator', pick($event))"><option value="">{{ t('f.creator') }}</option><option v-for="u in app.users" :key="u.id" :value="u.id">{{ u.name }}</option></select>
       <div class="month small muted">{{ t('f.month') }}<DateInput month :model-value="val('month')" :label="t('f.month')" @update:model-value="set('month', $event)" /></div>
       <div class="month small muted">{{ t('f.wedding_date') }}<DateInput month :model-value="val('wedding')" :label="t('f.wedding_date')" @update:model-value="set('wedding', $event)" /></div>
-      <span class="order"><select :value="by" :aria-label="t('sort')" @change="order(pick($event), DOWN.includes(pick($event)))"><option v-for="s in ['recent', 'added', 'name', 'wedding', 'source', ...(isManager() ? ['owner'] : []), 'referrals']" :key="s" :value="s">{{ t(`sort.${s}`) }}</option></select><button class="btn bare by on" :aria-label="t(down ? 'sort.desc' : 'sort.asc')" :title="t(down ? 'sort.desc' : 'sort.asc')" @click="order(by)"><i :class="{ down }" /></button></span>
-      <label v-if="isManager()" class="check"><input type="checkbox" :checked="!!val('deleted')" @change="set('deleted', val('deleted') ? '' : '1')" />{{ t('customers.deleted') }}</label>
+      <span class="order"><select :value="by" :aria-label="t('sort')" @change="order(pick($event), DOWN.includes(pick($event)))"><option v-for="s in ['recent', 'added', 'name', 'wedding', 'source', ...(may('customers.all') ? ['owner'] : []), 'referrals']" :key="s" :value="s">{{ t(`sort.${s}`) }}</option></select><button class="btn bare by on" :aria-label="t(down ? 'sort.desc' : 'sort.asc')" :title="t(down ? 'sort.desc' : 'sort.asc')" @click="order(by)"><i :class="{ down }" /></button></span>
+      <label v-if="may('customers.delete')" class="check"><input type="checkbox" :checked="!!val('deleted')" @change="set('deleted', val('deleted') ? '' : '1')" />{{ t('customers.deleted') }}</label>
       <button v-for="l in app.labels.filter((l) => l.kind === 'tag')" :key="l.id" class="tag" :class="{ on: tags.includes(String(l.id)) }" :aria-pressed="tags.includes(String(l.id))" @click="toggleTag(l.id)"><span class="chip" :class="`c-${l.color}`">#{{ l.name }}</span></button>
       <button v-if="count" class="btn bare" @click="clear">{{ t('filter.clear') }}</button>
     </div>
@@ -150,6 +153,8 @@ function arrange(e: MouseEvent) {
           <span class="small muted line num">{{ t('created') }} {{ dateTime(c.created_at) }}</span></span></RouterLink></li></ul>
     </section>
     <p v-else-if="data" class="panel empty">{{ t(val('q') || count ? 'customers.no_match' : 'customers.none') }}</p>
+    <AlsoFound v-if="val('q') && !val('deleted') && may('fittings.view')" kind="fitting" :q="val('q')" @add="taking = $event" />
+    <CustomerForm v-if="taking" :from="taking" @close="taking = null" @saved="(id: number) => { taking = null; router.push(`/customers/${id}`) }" />
     <div v-if="pages > 1" class="row pager"><button class="btn" :disabled="data!.page <= 1" @click="set('page', String(data!.page - 1))">{{ t('prev') }}</button><span class="num">{{ data!.page }} / {{ pages }}</span><button class="btn" :disabled="data!.page >= pages" @click="set('page', String(data!.page + 1))">{{ t('next') }}</button></div>
     <div v-if="choosing" class="picks" role="region" :aria-label="t('pick.start')"><b class="num">{{ t('pick.n', { n: picked.size }) }}</b>
       <button class="btn bare" :disabled="!page.length" @click="togglePage">{{ t(whole ? 'pick.page_off' : 'pick.page') }}</button>

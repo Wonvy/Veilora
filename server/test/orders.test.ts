@@ -38,7 +38,7 @@ const qty = (id: number) => store.get('SELECT qty FROM products WHERE id=?', id)
 
 before(async () => {
   owner = (await call('POST', '/api/setup', { username: 'boss', name: 'boss', password: PW }, '')).cookie
-  await ok('POST', '/api/users', { username: 'ann', name: 'ann', role: 'sales', password: PW })
+  await ok('POST', '/api/users', { username: 'ann', name: 'ann', role_id: 3, password: PW })
   ann = (await call('POST', '/api/login', { username: 'ann', password: PW }, '')).cookie
 })
 beforeEach(async () => { customer = (await ok('POST', '/api/customers', { name: `客户${++seq}` })).id })
@@ -230,7 +230,7 @@ test('photos and Excel', async () => {
   assert.equal((await call('GET', `/api/photos/${photo}`, undefined, '')).status, 401)
   const wb = new ExcelJS.Workbook()
   await wb.xlsx.load((await call('GET', '/api/export')).raw as any)
-  assert.deepEqual(wb.worksheets.map((w) => w.name), ['客户', '客户关系', '商品', '订单', '收退款', '附加费用', '介绍奖励', '合作店佣金'])
+  assert.deepEqual(wb.worksheets.map((w) => w.name), ['客户', '客户关系', '商品', '订单', '收退款', '附加费用', '介绍奖励', '试纱', '合作店佣金'])
 })
 
 test('partner commissions: a lead at once, a deal on ordering, paid per person, reclaimed on cancel', async () => {

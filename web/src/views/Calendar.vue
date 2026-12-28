@@ -2,14 +2,17 @@
 import { computed, nextTick, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { get } from '../api'
+import Face from '../components/Face.vue'
 import Icon from '../components/Icon.vue'
 import Chips from '../components/Chips.vue'
 import Peek from '../components/Peek.vue'
 import { addMonths, iso, weeks } from '../days'
 import { appointment, dayLabel, monthLabel, t, weekday } from '../i18n'
-import { useLoad } from '../store'
-interface Ev { id: number; name: string; stage: string; date: string; type: string; time?: string; appointment?: string; is_order?: number }
-const KINDS = ['appointment', 'pickup', 'return', 'wedding']
+import { timeLabel } from '../fittings'
+import { app, may, useLoad } from '../store'
+interface Ev { id: number; name: string; stage: string; date: string; type: string; time?: string; appointment?: string; is_order?: number; is_fitting?: number; stylist_id?: number; stylist?: string; result?: string }
+const KINDS = [...(may('fittings.view') ? ['fitting'] : []), ...(may('customers.view') ? ['appointment', 'pickup', 'return', 'wedding'] : [])]
+const link = (e: Ev) => (e.is_fitting ? `/fittings/${e.id}` : e.is_order ? `/orders/${e.id}` : `/customers/${e.id}`)
 const route = useRoute(), router = useRouter()
 const month = computed(() => (/^\d{4}-\d{2}$/.test(String(route.query.m)) ? String(route.query.m) : iso(new Date()).slice(0, 7)))
 const days = computed(() => weeks(month.value))
@@ -34,7 +37,7 @@ const fetched = (url: string) => { if (!known.has(url)) known.set(url, get(url).
 let wait = 0, turn = 0, under: HTMLElement | null = null
 const leave = () => { clearTimeout(wait); turn++; under = null; peek.value = null }
 function enter(e: PointerEvent, entry: Ev) {
-  if (e.pointerType === 'touch') return
+  if (e.pointerType === 'touch' || entry.is_fitting) return
   leave()
   const el = (under = e.currentTarget as HTMLElement), mine = turn
   wait = window.setTimeout(async () => {
@@ -57,14 +60,14 @@ const now = () => { picked.value = iso(new Date()); router.replace({ query: {} }
       <span v-for="d in days.slice(0, 7)" :key="d" class="wd small muted">{{ weekday(d) }}</span>
       <button v-for="d in days" :key="d" class="day" :class="{ out: !d.startsWith(month), today: d === data?.today, on: d === picked }" :aria-label="`${dayLabel(d)} ${on(d).length}`" @click="picked = d">
         <span class="n num">{{ +d.slice(8) }}</span>
-        <span v-for="e in on(d).slice(0, 3)" :key="e.type + e.id + (e.time ?? '')" class="ev chip" :class="`e-${e.type}`" @pointerenter="enter($event, e)" @pointerleave="leave">{{ e.name }}</span>
+        <span v-for="e in on(d).slice(0, 3)" :key="e.type + e.id + (e.time ?? '')" class="ev chip" :class="`e-${e.type}`" @pointerenter="enter($event, e)" @pointerleave="leave"><Face v-if="e.stylist_id && app.avatars[e.stylist_id]" :id="e.stylist_id" :name="e.stylist" :size="16" /> {{ e.name }}</span>
         <span v-if="on(d).length > 3" class="small muted more">+{{ on(d).length - 3 }}</span>
         <span class="dots"><i v-for="ty in new Set(on(d).map((e) => e.type))" :key="ty" :class="`e-${ty}`" /></span>
       </button>
     </div>
     <p class="row small muted"><span v-for="k in KINDS" :key="k" class="chip" :class="`e-${k}`">{{ t(`cal.${k}`) }}</span></p>
     <section class="panel"><header><h2>{{ dayLabel(picked) }}</h2></header>
-      <ul class="list"><li v-for="e in on(picked)" :key="e.type + e.id + (e.time ?? '')"><RouterLink class="item" :to="e.is_order ? `/orders/${e.id}` : `/customers/${e.id}`" @pointerenter="enter($event, e)" @pointerleave="leave"><span class="chip" :class="`e-${e.type}`">{{ appointment(e) }}</span><b class="grow">{{ e.name }}</b><span v-if="e.time" class="num muted">{{ e.time }}</span><Chips v-if="e.stage" :stage="e.stage" /></RouterLink></li></ul>
+      <ul class="list"><li v-for="e in on(picked)" :key="e.type + e.id + (e.time ?? '')"><RouterLink class="item" :to="link(e)" @pointerenter="enter($event, e)" @pointerleave="leave"><span class="chip" :class="`e-${e.type}`">{{ appointment(e) }}</span><b class="grow">{{ e.name }}</b><span v-if="e.stylist" class="row small muted by"><Face v-if="app.avatars[e.stylist_id!]" :id="e.stylist_id" :name="e.stylist" :size="24" />{{ e.stylist }}</span><span v-if="e.time" class="num muted">{{ timeLabel(e.time) }}</span><Chips v-if="e.stage" :stage="e.stage" /></RouterLink></li></ul>
       <p v-if="!on(picked).length" class="empty">{{ t('cal.none') }}</p></section>
     <Peek v-if="peek" :key="peek.entry.type + peek.entry.id + peek.at.top" v-bind="peek" @close="leave" />
   </div>
@@ -80,6 +83,7 @@ const now = () => { picked.value = iso(new Date()); router.replace({ query: {} }
 .n { width: 26px; height: 26px; display: grid; place-items: center; border-radius: 50%; }
 .today .n { background: var(--fill); color: var(--on-fill); font-weight: 600; opacity: 1; }
 .ev { display: block; margin: 0; } .ev::before { display: inline-block; margin-right: 6px; vertical-align: middle; }
+.by { gap: 6px; }
 .dots { display: none; }
 @media (max-width: 760px) {
   .day { min-height: 54px; align-items: center; padding: 5px 0; }

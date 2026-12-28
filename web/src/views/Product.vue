@@ -7,7 +7,7 @@ import Modal from '../components/Modal.vue'
 import ProductForm from '../components/ProductForm.vue'
 import { isoDay, money, shift, shrink } from '../goods'
 import { date, dateTime, monthLabel, t, weekday } from '../i18n'
-import { ask, isManager, toast, useAction, useLoad } from '../store'
+import { ask, may, toast, useAction, useLoad } from '../store'
 const url = `/api/products/${useRoute().params.id}`
 const { data: p, error, load } = useLoad(() => get(url))
 const { busy, run } = useAction()
@@ -36,7 +36,7 @@ const buffer = (d: string) => used(d) && !p.value.bookings.some((b: any) => b.pi
     <p v-if="error" class="note bad">{{ error }}</p>
     <template v-if="p">
       <div class="row between"><div><h1>{{ p.name }} <span v-if="p.kind === 'single' && !p.qty" class="chip c-gray">{{ t('pstate.sold') }}</span><span v-else-if="p.state !== 'active'" class="chip c-amber">{{ t(`pstate.${p.state}`) }}</span></h1><p class="muted small">{{ [t(`ptype.${p.type}`), p.code, p.size, p.color].filter(Boolean).join(' · ') }}</p></div>
-        <div class="row"><button v-if="p.qty && p.state !== 'retired'" class="btn main" @click="newOrder({ product: { ...p, photo: p.photos[0] } })">{{ t('order.add') }}</button><button v-if="isManager()" class="btn" @click="editing = true">{{ t('edit') }}</button></div></div>
+        <div class="row"><button v-if="may('orders.edit') && p.qty && p.state !== 'retired'" class="btn main" @click="newOrder({ product: { ...p, photo: p.photos[0] } })">{{ t('order.add') }}</button><button v-if="may('products.edit')" class="btn" @click="editing = true">{{ t('edit') }}</button></div></div>
       <div class="split">
         <section class="panel pad stack"><div class="row between"><h2>{{ monthLabel(`${month}-01`) }}</h2><div class="row"><button class="btn" :aria-label="t('prev')" @click="move(-1)"><Icon name="back" /></button><button class="btn" :aria-label="t('next')" @click="move(1)"><Icon name="next" /></button></div></div>
           <div class="cal"><span v-for="d in days.slice(0, 7)" :key="d" class="small muted">{{ weekday(d) }}</span>
@@ -47,9 +47,9 @@ const buffer = (d: string) => used(d) && !p.value.bookings.some((b: any) => b.pi
         <div class="stack">
           <section class="panel pad stack"><img v-if="p.photos.length" class="big" :src="`/api/photos/${p.photos[at] ?? p.photos[0]}?size=full`" :alt="p.name" /><p v-else class="muted">{{ t('product.no_photos') }}</p>
             <div v-if="p.photos.length > 1" class="row"><button v-for="(id, i) in (p.photos as number[])" :key="id" class="pick" :class="{ on: i === at }" :aria-label="String(i + 1)" @click="at = i"><img class="thumb" :src="`/api/photos/${id}`" alt="" /></button></div>
-            <div v-if="isManager()" class="row"><label v-if="p.photos.length < 6" class="btn" :class="{ busy }">{{ t('product.add_photo') }}<input type="file" accept="image/*" multiple class="sr" @change="upload" /></label><button v-if="at" class="btn" @click="cover(p.photos[at])">{{ t('product.cover') }}</button><button v-if="p.photos.length" class="btn danger" @click="drop(p.photos[at])">{{ t('delete') }}</button></div></section>
+            <div v-if="may('products.edit')" class="row"><label v-if="p.photos.length < 6" class="btn" :class="{ busy }">{{ t('product.add_photo') }}<input type="file" accept="image/*" multiple class="sr" @change="upload" /></label><button v-if="at" class="btn" @click="cover(p.photos[at])">{{ t('product.cover') }}</button><button v-if="p.photos.length" class="btn danger" @click="drop(p.photos[at])">{{ t('delete') }}</button></div></section>
           <section class="panel pad"><dl class="kv"><template v-if="p.rentable"><dt>{{ t('f.rent_price') }}</dt><dd class="num">{{ money(p.rent_price) }}</dd><dt>{{ t('f.deposit') }}</dt><dd class="num">{{ money(p.deposit) }}</dd></template><template v-if="p.sellable"><dt>{{ t('f.sale_price') }}</dt><dd class="num">{{ money(p.sale_price) }}</dd></template><template v-if="p.cost !== undefined"><dt>{{ t('f.cost') }}</dt><dd class="num">{{ money(p.cost) }}</dd></template>
-            <template v-if="p.kind === 'stock'"><dt>{{ t('f.qty') }}</dt><dd class="num" :class="{ bad: p.qty <= p.low_stock }">{{ p.qty }} <button v-if="isManager()" class="btn bare small adj" @click="adjusting = true">{{ t('product.adjust') }}</button></dd></template></dl><p v-if="p.notes" class="notes">{{ p.notes }}</p></section>
+            <template v-if="p.kind === 'stock'"><dt>{{ t('f.qty') }}</dt><dd class="num" :class="{ bad: p.qty <= p.low_stock }">{{ p.qty }} <button v-if="may('products.edit')" class="btn bare small adj" @click="adjusting = true">{{ t('product.adjust') }}</button></dd></template></dl><p v-if="p.notes" class="notes">{{ p.notes }}</p></section>
           <section v-if="p.kind === 'stock' && p.moves.length" class="panel"><header><h2>{{ t('product.moves') }}</h2></header><ul class="list"><li v-for="m in p.moves" :key="m.id" class="item"><span class="grow">{{ t(`move.${m.reason}`) }}<span class="small muted"><template v-if="m.no"> · {{ m.no }}</template><template v-if="m.note"> · {{ m.note }}</template><br />{{ dateTime(m.created_at) }} · {{ m.user_name }}</span></span><b class="num">{{ m.delta > 0 ? '+' : '' }}{{ m.delta }}</b></li></ul></section>
         </div>
       </div>
