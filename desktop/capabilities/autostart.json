@@ -1,0 +1,8 @@
+{
+  "identifier": "autostart",
+  "description": "The switch for starting with the computer, on the settings page.",
+  "windows": ["main"],
+  "local": false,
+  "remote": { "urls": ["http://localhost:*"] },
+  "permissions": ["allow-autostart"]
+}

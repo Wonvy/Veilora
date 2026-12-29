@@ -52,9 +52,11 @@
   LangString keepsData ${LANG_ENGLISH} "Veilora will be removed from this computer. Clients, orders, photos and backups are kept and are there again after a new installation."
 !macroend
 
-; Client data in %APPDATA%\Veilora is kept on purpose. Only the start-at-login entry goes.
+; Client data in %APPDATA%\Veilora is kept on purpose. Only the start-at-login entry goes,
+; and the note that it was set up, so that a new installation starts with the computer again.
 !macro NSIS_HOOK_POSTUNINSTALL
   ${If} $UpdateMode <> 1
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Veilora"
+    Delete "$APPDATA\Veilora\asked-autostart"
   ${EndIf}
 !macroend

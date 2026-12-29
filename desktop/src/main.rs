@@ -56,6 +56,7 @@ fn main() {
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .invoke_handler(tauri::generate_handler![autostart])
         .setup(move |app| {
             // For tests: keeps everything away from the real data.
             let home = env("VEILORA_HOME").map(PathBuf::from).unwrap_or(app.path().data_dir()?.join("Veilora"));
@@ -97,13 +98,12 @@ fn run_server(app: &AppHandle) {
         return give_up(app, &code);
     }
     s.started.store(true, Ordering::SeqCst);
+    first_auto_start(&s);
     if let Err(e) = tray(app) {
         log(&s.home, &format!("tray: {e}"));
     }
     if !s.hidden {
         open_window(app);
-        let app = app.clone();
-        std::thread::spawn(move || ask_auto_start(&app));
     }
     let code = host.watch(|| {
         if let Some(w) = app.get_webview_window("main") {
@@ -140,28 +140,45 @@ fn auto_start() -> Option<AutoLaunch> {
 /// A program built for development must not put itself into the login items.
 const INSTALLED: bool = !cfg!(debug_assertions);
 
-fn ask_auto_start(app: &AppHandle) {
-    let s = app.state::<Shell>();
-    let asked = s.home.join("asked-autostart");
-    if !INSTALLED || asked.exists() || std::env::var_os("VEILORA_HOME").is_some() {
+/// The host has to run for the others to connect, so it starts with the computer unless someone turns that off.
+fn first_auto_start(s: &Shell) {
+    // Named after the question that earlier versions asked; whoever answered it keeps their answer.
+    let done = s.home.join("asked-autostart");
+    if !INSTALLED || done.exists() || std::env::var_os("VEILORA_HOME").is_some() {
         return;
     }
-    let _ = fs::write(asked, "");
-    let mut d = app.dialog().message(s.t(
-        "开机时自动启动 Veilora？\n\n这台电脑是主机，开机后需要运行 Veilora，其他电脑和手机才能访问。以后可以在任务栏或菜单栏图标里修改。",
-        "Start Veilora when this computer starts?\n\nThis is the host computer: other computers and phones can only connect while Veilora is running. You can change this later from the tray or menu bar icon.",
-    )).title("Veilora").buttons(MessageDialogButtons::OkCancelCustom(s.t("自动启动", "Start automatically").into(), s.t("暂不", "Not now").into()));
-    if let Some(w) = app.get_webview_window("main") {
-        d = d.parent(&w);
+    // A Mac may open the program from the disk image, which is gone after a restart.
+    if MAC && std::env::current_exe().is_ok_and(|p| p.starts_with("/Volumes") || p.to_string_lossy().contains("/AppTranslocation/")) {
+        return;
     }
-    if d.blocking_show() {
-        if let Some(Err(e)) = auto_start().map(|a| a.enable()) {
+    if set_auto(s, true) {
+        let _ = fs::write(done, "");
+    }
+}
+fn set_auto(s: &Shell, on: bool) -> bool {
+    match auto_start().map(|a| if on { a.enable() } else { a.disable() }) {
+        Some(Ok(())) => true,
+        Some(Err(e)) => {
             log(&s.home, &format!("autostart: {e}"));
+            false
         }
-        if let Some(item) = app.try_state::<CheckMenuItem<tauri::Wry>>() {
-            let _ = item.set_checked(is_auto());
-        }
+        None => false,
     }
+}
+/// For the settings page: changes it if asked to, and says how it is now. Nothing if it cannot be changed here.
+#[tauri::command]
+fn autostart(app: AppHandle, on: Option<bool>) -> Option<bool> {
+    if !INSTALLED {
+        return None;
+    }
+    if let Some(on) = on {
+        set_auto(&app.state::<Shell>(), on);
+    }
+    let now = is_auto();
+    if let Some(item) = app.try_state::<CheckMenuItem<tauri::Wry>>() {
+        let _ = item.set_checked(now);
+    }
+    Some(now)
 }
 fn is_auto() -> bool {
     auto_start().is_some_and(|a| a.is_enabled().unwrap_or(false))
@@ -188,9 +205,7 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
                 "browser" => drop(app.opener().open_url(s.address(), None::<&str>)),
                 "folder" => drop(app.opener().open_path(s.home.join("data").to_string_lossy(), None::<&str>)),
                 "auto" => {
-                    if let Some(Err(e)) = auto_start().map(|a| if is_auto() { a.disable() } else { a.enable() }) {
-                        log(&s.home, &format!("autostart: {e}"));
-                    }
+                    set_auto(&s, !is_auto());
                     let _ = app.state::<CheckMenuItem<tauri::Wry>>().set_checked(is_auto());
                 }
                 "quit" => app.exit(0),
