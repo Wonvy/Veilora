@@ -6,7 +6,7 @@
   --bad: #b3261e; --good: #1f7a4d; --lift: 0 16px 48px #0003;
   /* Headings are the same clean type as everything else, only larger, heavier and closer together. */
   --display: "Inter", system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
-  --fill: #c2c0bc; --on-fill: #1a1a1a; --accent: #5f5e5c; --r-s: 9px; --r: 12px; --r-l: 20px; --r-photo: 18px; --nav: 58px;
+  --fill: #c2c0bc; --on-fill: #1a1a1a; --accent: #5f5e5c; --r-s: 5px; --r: 7px; --r-l: 10px; --r-photo: 8px; --nav: 58px;
   /* Height of the strip the program's window needs for its own buttons. A browser has none. */
   --cap: 0px;
   color-scheme: light;
@@ -158,7 +158,7 @@ main > .page { animation: rise .25s ease-out; }
 @media (max-width: 900px) { .split { grid-template-columns: minmax(0, 1fr); } }
 .e-wedding { --h: 350; } .e-appointment { --h: 180; } .e-pickup { --h: 145; } .e-return { --h: 20; } .e-fitting { --h: 215; }
 /* How a fitting went, in the shop's own colors: pink tried on and left, blue only had a look. */
-:is(.f-tried, .f-left) { padding: 2px 8px; margin-left: -8px; border-radius: 7px; background: hsl(var(--h) 80% 62% / .3); } .f-tried { --h: 345; } .f-left { --h: 208; }
+:is(.f-tried, .f-left) { padding: 2px 8px; margin-left: -8px; border-radius: 4px; background: hsl(var(--h) 80% 62% / .3); } .f-tried { --h: 345; } .f-left { --h: 208; }
 :is(.f-noshow, .f-cancelled) { color: var(--muted); } .f-cancelled { text-decoration: line-through; }
 h1 a, .item a { color: var(--ink); }
 mark { color: inherit; background: hsl(44 95% 55% / .42); border-radius: 3px; box-shadow: 0 0 0 1px hsl(44 95% 55% / .42); }

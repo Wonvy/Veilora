@@ -29,7 +29,7 @@ onUnmounted(() => { off(); clearTimeout(timer); document.removeEventListener('po
 </script>
 <template>
   <div ref="el" class="scan" @pointerenter="enter" @pointerleave="leave">
-    <button class="btn icon-only" :title="t('scan.open')" :aria-label="t('scan.open')" :aria-expanded="open" @click="press"><Icon name="qr" /></button>
+    <button class="btn icon-only" :data-tip="t('status.tip_scan')" :aria-label="t('scan.open')" :aria-expanded="open" @click="press"><Icon name="qr" /></button>
     <div v-if="open" class="pop">
       <p v-if="error" class="bad">{{ error }}</p>
       <div v-else-if="data" class="codes">

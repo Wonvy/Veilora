@@ -79,18 +79,18 @@ function search() {
       <RouterLink v-if="app.branding.logo" to="/" class="brand" :title="app.branding.name"><img :src="logoUrl()" :alt="app.branding.name" /></RouterLink>
       <RouterLink v-else-if="named" to="/" class="brand word">{{ app.branding.name }}</RouterLink>
       <RouterLink v-else-if="isOwner()" to="/settings/brand" class="brand add"><Icon name="plus" />{{ t('brand.upload') }}</RouterLink>
-      <nav v-on="sorting" @click.capture="dropped"><template v-for="g in groups" :key="g.name"><p v-if="g.name" class="group">{{ t(g.name) }}</p><RouterLink v-for="[p, i, icon] in g.items" :key="p" :to="p" :data-tour="i" :data-sort="g.name ? undefined : p" :title="g.name ? undefined : t('nav.sort')" :aria-keyshortcuts="g.name ? undefined : 'Alt+ArrowUp Alt+ArrowDown'" :class="{ on: active(p), held: held === p }" :style="held === p ? { translate: `0 ${shift}px` } : undefined"><span class="ico"><Icon :name="icon ?? i" /></span><span class="name">{{ t(`nav.${i}`) }}</span></RouterLink></template></nav>
-      <div class="foot"><RouterLink to="/settings/me" class="me"><span class="who"><b>{{ app.user.name }}</b><span>{{ roleName({ code: app.user.role, name: app.user.role_name }) }}</span></span></RouterLink></div></div>
-      <div class="edge" role="separator" aria-orientation="vertical" tabindex="0" :aria-label="t('resize')" :title="t('resize')" :aria-valuenow="side" aria-valuemin="190" aria-valuemax="380"
+      <nav v-on="sorting" @click.capture="dropped"><template v-for="g in groups" :key="g.name"><p v-if="g.name" class="group">{{ t(g.name) }}</p><RouterLink v-for="[p, i, icon] in g.items" :key="p" :to="p" :data-tour="i" :data-sort="g.name ? undefined : p" :data-tip="t(`status.tip_nav_${i}`)" :aria-keyshortcuts="g.name ? undefined : 'Alt+ArrowUp Alt+ArrowDown'" :class="{ on: active(p), held: held === p }" :style="held === p ? { translate: `0 ${shift}px` } : undefined"><span class="ico"><Icon :name="icon ?? i" /></span><span class="name">{{ t(`nav.${i}`) }}</span></RouterLink></template></nav>
+      <div class="foot"><RouterLink to="/settings/me" class="me" :data-tip="t('status.tip_me')"><span class="who"><b>{{ app.user.name }}</b><span>{{ roleName({ code: app.user.role, name: app.user.role_name }) }}</span></span></RouterLink></div></div>
+      <div class="edge" role="separator" aria-orientation="vertical" tabindex="0" :aria-label="t('resize')" :data-tip="t('status.tip_resize')" :aria-valuenow="side" aria-valuemin="190" aria-valuemax="380"
         @pointerdown="grab" @pointermove="drag" @lostpointercapture="resize(side)" @dblclick="resize(WIDTH)" @keydown.left.prevent="resize(side - 16)" @keydown.right.prevent="resize(side + 16)" />
     </aside>
     <div class="main">
       <header class="top" :class="{ plain: !showSearch }">
         <RouterLink to="/" class="mini"><img v-if="app.branding.logo" :src="logoUrl()" :alt="app.branding.name" /><template v-else-if="named">{{ app.branding.name }}</template></RouterLink>
-        <label v-if="may('customers.view') || LISTS.includes(route.path)" class="search" data-tour="search"><Icon name="search" /><input v-model="q" type="search" :placeholder="hint" :aria-label="hint" autocomplete="off" @input="search" /></label>
+        <label v-if="may('customers.view') || LISTS.includes(route.path)" class="search" data-tour="search" :data-tip="hint"><Icon name="search" /><input v-model="q" type="search" :placeholder="hint" :aria-label="hint" autocomplete="off" @input="search" /></label>
         <span v-else class="grow" />
         <ScanButton data-tour="scan" />
-        <button v-if="may('customers.edit')" class="btn" data-tour="add" @click="adding = true"><Icon name="plus" /><span class="long">{{ t('customer.add') }}</span></button>
+        <button v-if="may('customers.edit')" class="btn" data-tour="add" :data-tip="t('status.tip_add')" @click="adding = true"><Icon name="plus" /><span class="long">{{ t('customer.add') }}</span></button>
         <div class="themes" role="group" :aria-label="t('set.theme')"><button v-for="[x, icon] in THEMES" :key="x" type="button" :class="{ on: theme === x }" :aria-pressed="theme === x" :aria-label="t(`theme.${x}`)" :title="t(`theme.${x}`)" @click="setTheme(x)"><Icon :name="icon" /></button></div>
       </header>
       <main><RouterView :key="place" /></main>
@@ -112,8 +112,8 @@ function search() {
 .boot { min-height: 100dvh; display: grid; place-content: center; justify-items: center; gap: 14px; padding: 20px; }
 .shell { --status: 32px; --top-h: calc(58px + var(--cap)); --rest-of-menu: 590px; display: grid; grid-template: 1fr auto / var(--menu) minmax(0, 1fr); min-height: 100dvh; }
 [data-touch] .shell { --status: calc(46px + env(safe-area-inset-bottom)); --top-h: calc(68px + var(--cap)); --rest-of-menu: 762px; }
-aside { position: sticky; top: 0; height: calc(100dvh - var(--status)); padding: 12px 0 0 12px; }
-.rail { height: 100%; padding: 14px; display: flex; flex-direction: column; gap: 18px; overflow: hidden; border: 1px solid var(--line); border-radius: var(--r-l); background: var(--surface); --hi: var(--surface); }
+aside { position: sticky; top: 0; height: calc(100dvh - var(--status)); padding: 0; }
+.rail { height: 100%; padding: 16px 12px 10px; display: flex; flex-direction: column; gap: 14px; overflow: hidden; border-right: 1px solid var(--line); background: var(--bg); --hi: var(--sunken); }
 /* As wide as the menu, yet never so tall that the menu itself has no room. */
 .brand { flex: none; display: block; color: var(--ink); }
 .brand:hover, .mini:hover { text-decoration: none; }
@@ -128,18 +128,17 @@ aside { position: sticky; top: 0; height: calc(100dvh - var(--status)); padding:
 .mini img { display: block; height: 44px; max-width: 100%; object-fit: contain; border-radius: var(--r-s); }
 /* In a low window only the menu scrolls; the logo and the account stay in sight. */
 aside nav { flex: 1; min-height: 0; display: grid; align-content: start; gap: 2px; margin: -3px; padding: 3px; overflow-y: auto; scrollbar-width: none; }
-aside nav a { display: flex; align-items: center; gap: 10px; padding: 2px 4px; border: 1px solid transparent; border-radius: var(--r); color: var(--muted); font-weight: 500; transition: background .18s, color .18s, box-shadow .18s; }
-.ico { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: var(--r-s); transition: background .18s, box-shadow .18s; }
+aside nav a { display: flex; align-items: center; gap: 10px; padding: 3px 6px; border: 1px solid transparent; border-radius: var(--r-s); color: var(--muted); font-weight: 500; transition: background .15s, color .15s; }
+.ico { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: var(--r-s); transition: color .15s; }
 .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.group { padding: 10px 10px 2px; color: var(--muted); font-size: 12px; }
-aside nav a:hover { color: var(--ink); background: var(--bg); text-decoration: none; }
+.group { padding: 22px 10px 6px; color: var(--muted); font-size: 11.5px; letter-spacing: .04em; opacity: .75; }
+aside nav a:hover { color: var(--ink); background: color-mix(in oklab, var(--sunken) 65%, transparent); text-decoration: none; }
 aside nav a:active { background: var(--sunken); }
-aside nav a.on { background: var(--bg); border-color: var(--line); color: var(--ink); }
+aside nav a.on { background: var(--sunken); color: var(--ink); font-weight: 600; }
 aside nav a.held { position: relative; z-index: 1; border-color: var(--line); background: var(--surface); color: var(--ink); box-shadow: var(--lift); cursor: grabbing; transition: none; }
 [data-sort] { -webkit-touch-callout: none; user-select: none; }
-aside nav a.on .ico { background: var(--surface); box-shadow: 0 0 0 1px var(--line); }
-.foot { flex: none; padding: 6px; border-radius: 16px; background: var(--bg); }
-.me { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 6px 10px; border-radius: var(--r); color: var(--ink); } .me:hover { background: var(--surface); text-decoration: none; }
+.foot { flex: none; padding: 10px 0 0; border-top: 1px solid var(--line); }
+.me { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 7px 10px; border-radius: var(--r-s); color: var(--ink); transition: background .15s; } .me:hover { background: var(--sunken); text-decoration: none; }
 .who { display: grid; min-width: 0; line-height: 1.3; } .who > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .who span { color: var(--muted); font-size: 12px; }
 .themes { flex: none; display: flex; gap: 2px; padding: 3px; border-radius: var(--r); background: var(--sunken); }
 .themes button { display: grid; place-items: center; width: 32px; height: 30px; padding: 0; border: 0; border-radius: var(--r-s); background: none; color: var(--muted); transition: background .15s, color .15s; } .themes svg { width: 16px; height: 16px; }
@@ -169,8 +168,8 @@ aside nav a.on .ico { background: var(--surface); box-shadow: 0 0 0 1px var(--li
 @media (min-width: 761px) and (max-width: 1100px) {
   [data-touch] .shell { --menu: 92px !important; grid-template-columns: 92px minmax(0, 1fr); }
   [data-touch] .edge { display: none; }
-  [data-touch] aside { padding: max(8px, env(safe-area-inset-top)) 0 0 8px; }
-  [data-touch] .rail { padding: 8px 4px; gap: 12px; } [data-touch] .group, [data-touch] .foot { display: none; } [data-touch] .ico { height: 26px; }
+  [data-touch] aside { padding: 0; }
+  [data-touch] .rail { padding: max(10px, env(safe-area-inset-top)) 6px 8px; gap: 12px; } [data-touch] .group, [data-touch] .foot { display: none; } [data-touch] .ico { height: 26px; }
   [data-touch] .brand img { max-height: 80px; }
   [data-touch] .brand:not(:has(img)) { padding: 6px 2px; font-size: 14px; text-align: center; }
   [data-touch] .add { flex-direction: column; }

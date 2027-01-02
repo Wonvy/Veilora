@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch, watchEffect } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api, get, post } from '../api'
 import AlsoFound from '../components/AlsoFound.vue'
@@ -13,12 +13,13 @@ import Icon from '../components/Icon.vue'
 import Mark from '../components/Mark.vue'
 import Merge from '../components/Merge.vue'
 import Modal from '../components/Modal.vue'
-import { columns, isUsual, offered, toggleColumn, usualColumns } from '../columns'
+import { columns, customerColumns, isUsual, offered, toggleColumn, usualColumns } from '../columns'
 import { copy } from '../copy'
 import { iso } from '../days'
 import { date, dateTime, periodLabel, t } from '../i18n'
 import type { Origin } from '../origins'
 import { formatPhone, matchAt } from '../search'
+import { setPageStatus } from '../status'
 import { activeStages, app, ask, boot, COLORS, may, MOST, picked, sourceName, stageColor, stageName, toast, useAction, useLoad } from '../store'
 const route = useRoute(), router = useRouter()
 const qs = () => new URLSearchParams(Object.entries(route.query).filter(([, v]) => v) as [string, string][])
@@ -132,7 +133,13 @@ function onKey(e: KeyboardEvent) {
   openPeek(row)
 }
 onMounted(() => addEventListener('keydown', onKey))
-onUnmounted(() => removeEventListener('keydown', onKey))
+onUnmounted(() => { removeEventListener('keydown', onKey); setPageStatus('') })
+const { dragging: draggingCol, on: headDrag, click: headClick } = customerColumns.useColumnDrag()
+watchEffect(() => {
+  setPageStatus(data.value ? t('status.customers', { n: data.value.total }) : '')
+})
+const rowTip = (c: any) =>
+  `${c.name}${c.phone ? ` · ${formatPhone(c.phone)}` : ''}${c.wedding_date ? ` · ${t('f.wedding_date')} ${date(c.wedding_date)}` : ''} — ${t('status.row_customer')}`
 const visit = (c: any) => router.push(`/customers/${c.id}`)
 const edit = (c: any) => run(async () => (editing.value = await get(`/api/customers/${c.id}`)))
 let dismissed = false
@@ -335,11 +342,11 @@ function arrange(e: MouseEvent) {
         <span v-if="data && added" class="added-pill small muted">{{ added }} · <b class="num">{{ t('customers.added_n', { n: data.total }) }}</b></span>
       </div>
       <div class="head-actions">
-        <RouterLink v-if="may('customers.merge') && !val('deleted')" to="/duplicates" class="btn bare act">{{ t('dup.title') }}</RouterLink>
-        <button v-if="data?.items.length && !val('deleted')" type="button" class="btn bare act" :class="{ on: choosing }" :aria-pressed="choosing" @click="many ? stop() : (many = true)">{{ t(choosing ? 'pick.done' : 'pick.start') }}</button>
-        <button v-if="data?.items.length" type="button" class="btn bare act desk" @click="arrange">{{ t('columns.title') }}</button>
-        <a v-if="may('export') && data?.items.length" class="btn act-exp" :href="exportUrl" download>{{ t('export.title') }}</a>
-        <button type="button" class="btn fold-btn" :aria-expanded="open" @click="open = !open">{{ t('filter') }}<b v-if="count" class="num">{{ count }}</b></button>
+        <RouterLink v-if="may('customers.merge') && !val('deleted')" to="/duplicates" class="btn bare act" :data-tip="t('status.tip_dup')">{{ t('dup.title') }}</RouterLink>
+        <button v-if="data?.items.length && !val('deleted')" type="button" class="btn bare act" :class="{ on: choosing }" :aria-pressed="choosing" :data-tip="t('status.tip_pick')" @click="many ? stop() : (many = true)">{{ t(choosing ? 'pick.done' : 'pick.start') }}</button>
+        <button v-if="data?.items.length" type="button" class="btn bare act desk" :data-tip="t('status.tip_columns')" @click="arrange">{{ t('columns.title') }}</button>
+        <a v-if="may('export') && data?.items.length" class="btn act-exp" :href="exportUrl" :data-tip="t('status.tip_export')" download>{{ t('export.title') }}</a>
+        <button type="button" class="btn fold-btn" :aria-expanded="open" :data-tip="t('status.tip_filter')" @click="open = !open">{{ t('filter') }}<b v-if="count" class="num">{{ count }}</b></button>
       </div>
     </div>
     <p v-if="error" class="note bad">{{ error }}</p>
@@ -351,7 +358,7 @@ function arrange(e: MouseEvent) {
             <button v-for="s in stageTabs" :key="s.code" type="button" role="tab" class="stab" :class="{ on: val('stage') === s.code }" :aria-selected="val('stage') === s.code" @click="set('stage', val('stage') === s.code ? '' : s.code)"><span class="chip" :class="`c-${s.color}`">{{ stageName(s) }}</span></button>
           </div>
           <div class="stage-end">
-            <button type="button" class="filter-btn" :class="{ on: open || extraCount > 0, expanded: open }" :aria-expanded="open" @click="open = !open">
+            <button type="button" class="filter-btn" :class="{ on: open || extraCount > 0, expanded: open }" :aria-expanded="open" :data-tip="t('status.tip_filter')" @click="open = !open">
               <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 3.5h12L9.5 8.5v4l-3 1.5V8.5z" /></svg>
               <span>{{ t('filter') }}</span>
               <b v-if="extraCount" class="f-badge num">{{ extraCount }}</b>
@@ -390,8 +397,8 @@ function arrange(e: MouseEvent) {
       </div>
       <template v-if="data?.items.length">
         <div class="desk table-wrap"><table>
-          <thead :title="t('columns.hint')" @contextmenu.prevent="arrange"><tr><th v-if="choosing" class="tick"><input type="checkbox" :checked="whole" :aria-label="t('pick.page')" @change="togglePage" /></th><th :aria-sort="aria('name')"><button class="by" :class="{ on: by === 'name' }" @click="order('name')">{{ t('f.name') }}<i :class="{ down }" /></button></th><th v-for="x in columns" :key="x.key" :aria-sort="x.sort ? aria(x.sort) : undefined"><button v-if="x.sort" class="by" :class="{ on: by === x.sort }" @click="order(x.sort)">{{ t(x.name) }}<i :class="{ down }" /></button><template v-else>{{ t(x.name) }}</template></th></tr></thead>
-          <tbody><tr v-for="c in data.items" :key="c.id" :data-cid="c.id" :class="{ chosen: choosing && picked.has(c.id), peeking: peeking?.id === c.id }" @pointerenter="hoveredId = c.id" @pointerleave="hoveredId === c.id && (hoveredId = 0)" @click="enter(c)" @contextmenu.prevent="rightClick(c, $event)">
+          <thead v-on="headDrag" @click.capture="headClick" @contextmenu.prevent="arrange"><tr><th v-if="choosing" class="tick"><input type="checkbox" :checked="whole" :aria-label="t('pick.page')" @change="togglePage" /></th><th :aria-sort="aria('name')" :data-tip="t('columns.hint')"><button class="by" :class="{ on: by === 'name' }" @click="order('name')">{{ t('f.name') }}<i :class="{ down }" /></button></th><th v-for="x in columns" :key="x.key" :data-col="x.key" class="col-drag" :class="{ 'col-dragging': draggingCol === x.key }" :data-tip="t(x.sort ? 'columns.sort_drag_hint' : 'columns.drag_hint')" :aria-sort="x.sort ? aria(x.sort) : undefined"><button v-if="x.sort" class="by" :class="{ on: by === x.sort }" @click="order(x.sort)">{{ t(x.name) }}<i :class="{ down }" /></button><template v-else>{{ t(x.name) }}</template></th></tr></thead>
+          <tbody><tr v-for="c in data.items" :key="c.id" :data-cid="c.id" :data-tip="rowTip(c)" :class="{ chosen: choosing && picked.has(c.id), peeking: peeking?.id === c.id }" @pointerenter="hoveredId = c.id" @pointerleave="hoveredId === c.id && (hoveredId = 0)" @click="enter(c)" @contextmenu.prevent="rightClick(c, $event)">
             <td v-if="choosing" class="tick"><input type="checkbox" :checked="picked.has(c.id)" :aria-label="c.name" @click.stop @change="toggle(c.id)" /></td>
             <td><RouterLink :to="`/customers/${c.id}`" class="name" @click.capture.stop="follow(c, $event)"><Mark :text="c.name" :q="val('q')" :span="c.span" /></RouterLink> <span v-if="c.referral_count" class="small muted">{{ t('customers.introduced', { n: c.referral_count }) }}</span>
               <div v-if="!has('stage') || c.tag_ids?.length" class="chips-row"><button v-if="!has('stage') && !fixed" type="button" class="chip pick-chip" :class="[`c-${stageColor(c.stage)}`, { open: picking(c, 'stage') }]" :aria-label="t('f.stage')" @click.stop="openPop(c, 'stage', $event)">{{ stageName(c.stage) }}</button><Chips :stage="!has('stage') && fixed ? c.stage : undefined" :tags="c.tag_ids" /></div>
@@ -453,7 +460,7 @@ function arrange(e: MouseEvent) {
       <button v-if="pages > 1" class="btn bare" :disabled="busy" @click="all">{{ t('pick.all', { n: data!.total }) }}</button>
       <button v-if="picked.size" class="btn bare" @click="picked.clear()">{{ t('pick.none') }}</button>
       <button class="btn main" :disabled="!picked.size" @click="router.push('/print')">{{ t('print.preview') }}</button></div>
-    <div ref="menu" class="columns" popover role="group" :aria-label="t('columns.title')"><label v-for="x in offered" :key="x.key" class="check"><input type="checkbox" :checked="has(x.key)" @change="toggleColumn(x.key)" />{{ t(x.name) }}</label>
+    <div ref="menu" class="columns" popover role="group" :aria-label="t('columns.title')"><p class="col-tip">{{ t('columns.menu_tip') }}</p><label v-for="x in offered" :key="x.key" class="check"><input type="checkbox" :checked="has(x.key)" @change="toggleColumn(x.key)" />{{ t(x.name) }}</label>
       <button class="btn bare" :disabled="isUsual" @click="usualColumns">{{ t('columns.usual') }}</button></div>
     <ContextMenu v-if="context" v-bind="context" @close="context = null" />
     <Modal v-if="peeking" :title="peeking.name" @close="peeking = null">
@@ -493,8 +500,12 @@ function arrange(e: MouseEvent) {
   </div>
 </template>
 <style scoped>
-.columns { position: fixed; inset: auto; margin: 0; padding: 8px; min-width: 170px; max-height: calc(100dvh - 16px); overflow: auto; border: 0; border-radius: var(--r-l); background: var(--surface); color: var(--ink); box-shadow: var(--lift), 0 0 0 1px var(--line); }
-.columns .check { display: flex; align-items: center; padding: 7px 10px; border-radius: var(--r-s); cursor: pointer; } .columns .check:hover { background: var(--sunken); } .columns input { margin: 0; } .columns .btn { width: 100%; }
+.columns { position: fixed; inset: auto; margin: 0; padding: 8px; min-width: 184px; max-height: calc(100dvh - 16px); overflow: auto; border: 0; border-radius: var(--r-l); background: var(--surface); color: var(--ink); box-shadow: var(--lift), 0 0 0 1px var(--line); }
+.col-tip { padding: 4px 10px 7px; margin-bottom: 4px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 11.5px; }
+.columns .check { display: flex; align-items: center; padding: 7px 10px; border-radius: var(--r-s); cursor: pointer; } .columns .check:hover { background: var(--sunken); } .columns input { margin: 0; } .columns .btn { width: 100%; margin-top: 4px; }
+th.col-drag { cursor: grab; user-select: none; transition: background .15s, color .15s; }
+th.col-drag:hover { color: var(--ink); background: color-mix(in oklab, var(--sunken) 48%, var(--surface)); }
+th.col-dragging { opacity: .65; background: var(--sunken) !important; color: var(--ink) !important; cursor: grabbing; }
 td.long { max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
 .dating-cell { position: relative; }
 .ghost { visibility: hidden; }
@@ -547,7 +558,7 @@ td.pick.open .pick-val::after { opacity: 1; rotate: 180deg; }
 .head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; }
 .head-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .head h1 { font-size: 24px; line-height: 1.25; }
-.count-pill { display: inline-flex; align-items: center; height: 22px; padding: 0 9px; border-radius: 999px; background: var(--sunken); color: var(--muted); font-size: 12px; font-weight: 600; }
+.count-pill { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: var(--r-s); background: var(--sunken); color: var(--muted); font-size: 12px; font-weight: 600; }
 .added-pill b { color: var(--ink); font-weight: 600; }
 .head-actions { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 .act { min-height: 32px; padding: 4px 10px; border-radius: var(--r-s); font-size: 13px; color: var(--muted); }
@@ -566,12 +577,12 @@ td.pick.open .pick-val::after { opacity: 1; rotate: 180deg; }
 .filter-btn { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border: 0; border-radius: var(--r-s); background: none; color: var(--muted); font-size: 13px; white-space: nowrap; transition: background .15s, color .15s; }
 .filter-btn:hover { background: var(--sunken); color: var(--ink); }
 .filter-btn.on { background: var(--sunken); color: var(--ink); font-weight: 500; }
-.filter-btn .f-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 17px; height: 17px; padding: 0 5px; border-radius: 999px; background: var(--fill); color: var(--on-fill); font-size: 11px; font-weight: 600; }
+.filter-btn .f-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 17px; height: 17px; padding: 0 5px; border-radius: var(--r-s); background: var(--fill); color: var(--on-fill); font-size: 11px; font-weight: 600; }
 .filter-btn .chev { width: 12px; height: 12px; background: currentColor; opacity: .65; transition: rotate .16s;
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 5l4 4 4-4'/%3E%3C/svg%3E") center / contain no-repeat; }
 .filter-btn.expanded .chev { rotate: 180deg; }
 .active-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 7px 16px; border-bottom: 1px solid var(--line); background: color-mix(in oklab, var(--sunken) 30%, var(--surface)); }
-.achip { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 8px 0 10px; border: 0; border-radius: 999px; background: var(--surface); box-shadow: var(--rest); color: var(--ink); font-size: 12.5px; transition: background .15s, box-shadow .15s; }
+.achip { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 7px 0 9px; border: 0; border-radius: var(--r-s); background: var(--surface); box-shadow: var(--rest); color: var(--ink); font-size: 12.5px; transition: background .15s, box-shadow .15s; }
 .achip:hover { background: var(--sunken); }
 .achip .chip { font-size: 12.5px; color: inherit; }
 .achip .x { color: var(--muted); font-size: 14px; line-height: 1; }
@@ -602,7 +613,7 @@ td.pick.open .pick-val::after { opacity: 1; rotate: 180deg; }
 .month-chip :deep(.date > .input:hover), .month-chip :deep(.date > .input:focus) { background: none; box-shadow: none; }
 .month-chip :deep(.date > svg) { right: 6px; width: 13px; height: 13px; }
 .tag-inline { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
-.tag { display: inline-flex; align-items: center; height: 26px; border: 0; border-radius: 999px; padding: 0 9px; background: transparent; transition: background .15s, box-shadow .15s; }
+.tag { display: inline-flex; align-items: center; height: 26px; border: 0; border-radius: var(--r-s); padding: 0 8px; background: transparent; transition: background .15s, box-shadow .15s; }
 .tag:hover { background: var(--surface); box-shadow: var(--rest); }
 .tag.on { background: var(--surface); box-shadow: 0 0 0 1px color-mix(in oklab, var(--accent) 65%, transparent); }
 .tag.on .chip { color: var(--ink); font-weight: 600; }
@@ -620,7 +631,7 @@ td.pick.open .pick-val::after { opacity: 1; rotate: 180deg; }
 .phone-btn { display: inline-flex; align-items: center; gap: 6px; margin: -5px -8px; padding: 5px 8px; border: 0; border-radius: var(--r-s); background: none; color: inherit; font: inherit; cursor: pointer; transition: background .15s, color .15s; }
 .phone-btn svg { width: 13px; height: 13px; color: var(--muted); opacity: 0; transition: opacity .15s, color .15s; }
 @media (hover: hover) { .phone-btn:hover, .phone-btn:focus-visible { background: var(--sunken); color: var(--ink); } .phone-btn:hover svg, .phone-btn:focus-visible svg { opacity: 1; color: var(--accent); } }
-.stage-cell { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px 3px 8px; border-radius: 999px; font-size: 12.5px; font-weight: 500; line-height: 18px; color: var(--ink); background: hsl(var(--h) var(--s, 60%) 50% / .11); }
+.stage-cell { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px 3px 8px; border-radius: var(--r-s); font-size: 12.5px; font-weight: 500; line-height: 18px; color: var(--ink); background: hsl(var(--h) var(--s, 60%) 50% / .11); }
 [data-theme='dark'] .stage-cell { background: hsl(var(--h) var(--s, 60%) 55% / .16); }
 .card-foot { display: flex; align-items: center; justify-content: center; gap: 12px; padding: 12px 16px; border-top: 1px solid var(--line); }
 .by { display: inline-flex; align-items: center; gap: 5px; }

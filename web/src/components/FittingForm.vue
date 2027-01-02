@@ -123,7 +123,7 @@ const staff = (id: number | null) => people.value.filter((x) => x.active || x.id
 </template>
 <style scoped>
 .picks { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; } .picks.first { margin: 0 0 8px; }
-.pick { min-height: 32px; padding: 4px 13px; border: 0; border-radius: 99px; background: none; box-shadow: var(--rest); color: var(--muted); transition: background .15s, color .15s; }
+.pick { min-height: 32px; padding: 4px 13px; border: 0; border-radius: var(--r-s); background: none; box-shadow: var(--rest); color: var(--muted); transition: background .15s, color .15s; }
 .pick.on { background: var(--fill); color: var(--on-fill); font-weight: 600; box-shadow: none; }
 [data-touch] .pick { min-height: 44px; padding: 6px 16px; }
 .next { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: var(--r); background: var(--sunken); } .next .btn { --hi: var(--surface); }

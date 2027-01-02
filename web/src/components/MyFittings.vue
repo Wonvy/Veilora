@@ -49,7 +49,7 @@ const due = (f: Fitting) => may('fittings.edit') && !!f.name && f.result === 'bo
 .visit { padding: 12px 0; border-bottom: 1px solid var(--line); } .visit:last-child { border: 0; }
 .what { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 44px; color: var(--ink); }
 .time { flex: none; width: 58px; font-size: 18px; font-weight: 600; } .who { font-size: 17px; } .sub { display: block; }
-.new { margin-left: 8px; padding: 1px 8px; border-radius: 99px; background: var(--fill); color: var(--on-fill); font-size: 12px; }
+.new { margin-left: 8px; padding: 1px 8px; border-radius: var(--r-s); background: var(--fill); color: var(--on-fill); font-size: 12px; }
 .how { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; max-width: 460px; margin-top: 10px; } .how.two { grid-template-columns: 1fr 1fr; } .how .btn { padding-inline: 6px; }
 .done { margin: 4px 0 0 64px; } .tight { gap: 8px; }
 </style>

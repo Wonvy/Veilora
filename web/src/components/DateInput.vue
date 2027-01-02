@@ -119,7 +119,7 @@ header { margin-bottom: 6px; }
 .cells { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; justify-items: center; }
 .cells.months { grid-template-columns: repeat(3, 1fr); gap: 6px; padding: 6px 0; justify-items: stretch; }
 .wd { padding: 4px 0; color: var(--muted); font-size: 12px; white-space: nowrap; }
-.cell { width: 36px; height: 36px; padding: 0; border: 0; border-radius: 50%; background: none; transition: background .15s, color .15s; }
+.cell { width: 36px; height: 36px; padding: 0; border: 0; border-radius: var(--r-s); background: none; transition: background .15s, color .15s; }
 .months .cell { width: auto; height: 46px; border-radius: var(--r); }
 .cell:hover:not(:disabled) { background: var(--hi); }
 .out { color: var(--muted); opacity: .55; }

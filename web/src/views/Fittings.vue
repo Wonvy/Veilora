@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch, watchEffect } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { post, get } from '../api'
 import AlsoFound from '../components/AlsoFound.vue'
@@ -11,12 +11,14 @@ import Modal from '../components/Modal.vue'
 import MyFittings from '../components/MyFittings.vue'
 import Switch from '../components/Switch.vue'
 import TurnsForm from '../components/TurnsForm.vue'
+import { fittingColumns } from '../columns'
 import { copy } from '../copy'
 import { addDays, addMonths, iso } from '../days'
 import { nextUp, origin, patch, RESULTS, short, timeLabel, WORDS, type Fitting, type Person, type Turn } from '../fittings'
 import { date, dayLabel, monthLabel, t, weekday } from '../i18n'
 import type { Origin } from '../origins'
 import { formatPhone } from '../search'
+import { setPageStatus } from '../status'
 import { app, may, sourceName, useAction, useLoad } from '../store'
 const route = useRoute(), router = useRouter()
 /** Searching goes through every month. */
@@ -105,7 +107,6 @@ const editing = (f: Fitting, key: string) => cell.value?.id === f.id && cell.val
 const picking = (f: Fitting, key: PopKey) => menuPop.value?.f.id === f.id && menuPop.value.key === key
 const leave = (e: FocusEvent) => { if (!(e.currentTarget as Element).contains(e.relatedTarget as Node)) cell.value = null }
 
-const TEXT = [['name', 'fit.name', 60], ['phone', 'f.phone', 30]] as const
 const SLOTS = Array.from({ length: 24 }, (_, i) => `${String(9 + (i >> 1)).padStart(2, '0')}:${i % 2 ? '30' : '00'}`)
 const channels = computed(() => {
   const seen = new Set<string>(), out: string[] = []
@@ -208,8 +209,23 @@ const tally = (key: 'stylist_id' | 'reporter_id') => (data.value?.people ?? []).
 }).filter((x) => x.all)
 
 const turning = ref(false)
+const { offered: fitOffered, columns: fitColumns, isUsual: fitIsUsual, has: fitHas, toggleColumn: toggleFitCol, usualColumns: usualFitCols } = fittingColumns
+const { dragging: draggingCol, on: headDrag, click: headClick } = fittingColumns.useColumnDrag()
+const colMenu = ref<HTMLElement | null>(null)
+function arrangeCols(e: MouseEvent) {
+  const el = colMenu.value!, at = (e.currentTarget as HTMLElement).getBoundingClientRect()
+  el.showPopover()
+  const [x, y] = e.type === 'contextmenu' && (e.clientX || e.clientY) ? [e.clientX, e.clientY] : [at.left, at.bottom + 4]
+  el.style.left = `${Math.max(8, Math.min(x, innerWidth - el.offsetWidth - 8))}px`
+  el.style.top = `${Math.max(8, Math.min(y, innerHeight - el.offsetHeight - 8))}px`
+}
+watchEffect(() => {
+  setPageStatus(tab.value === 'all' && data.value ? t('status.fittings', { n: items.value.length }) : '')
+})
+const rowTip = (dDate: string, f: Fitting) =>
+  `${+dDate.slice(5, 7)}.${+dDate.slice(8)}${f.time ? ` ${timeLabel(f.time)}` : ''} ${f.name || f.note}${f.stylist ? ` · ${f.stylist}` : ''} · ${t(`fit.r_${f.result}`)} — ${t('status.row_fitting')}`
 onMounted(() => addEventListener('keydown', onKey))
-onUnmounted(() => { removeEventListener('keydown', onKey); closePop() })
+onUnmounted(() => { removeEventListener('keydown', onKey); closePop(); setPageStatus('') })
 const old = reactive({ file: null as File | null, found: null as { create: number; skip: number; unknown: string[] } | null })
 async function choose(e: Event) {
   const input = e.target as HTMLInputElement, file = input.files?.[0]
@@ -228,12 +244,13 @@ const bring = async () => { if (await run(() => post('/api/fittings/import?go=1'
       </div>
       <div class="head-actions">
         <template v-if="tab === 'all'">
-          <button type="button" class="btn bare act" @click="stats = true">{{ t('fit.stats') }}</button>
-          <button v-if="may('fittings.turns')" type="button" class="btn bare act" @click="turning = true">{{ t('turn.start') }}</button>
-          <label v-if="may('fittings.turns')" class="btn bare act">{{ t('fit.import') }}<input type="file" accept=".xlsx" class="sr" @change="choose($event)" /></label>
-          <a v-if="may('fittings.all')" class="btn act-exp" :href="`/api/fittings/export?month=${month}`" download>{{ t('fit.export') }}</a>
+          <button type="button" class="btn bare act" :data-tip="t('status.tip_stats')" @click="stats = true">{{ t('fit.stats') }}</button>
+          <button v-if="may('fittings.turns')" type="button" class="btn bare act" :data-tip="t('status.tip_turns')" @click="turning = true">{{ t('turn.start') }}</button>
+          <label v-if="may('fittings.turns')" class="btn bare act" :data-tip="t('status.tip_import')">{{ t('fit.import') }}<input type="file" accept=".xlsx" class="sr" @change="choose($event)" /></label>
+          <button v-if="data?.items.length" type="button" class="btn bare act desk" :data-tip="t('status.tip_columns')" @click="arrangeCols">{{ t('columns.title') }}</button>
+          <a v-if="may('fittings.all')" class="btn act-exp" :href="`/api/fittings/export?month=${month}`" :data-tip="t('status.tip_export')" download>{{ t('fit.export') }}</a>
         </template>
-        <button v-if="may('fittings.edit')" type="button" class="btn main act-main" @click="open()"><Icon name="plus" />{{ t('fit.add') }}</button>
+        <button v-if="may('fittings.edit')" type="button" class="btn main act-main" :data-tip="t('status.tip_add_fitting')" @click="open()"><Icon name="plus" />{{ t('fit.add') }}</button>
       </div>
     </div>
     <MyFittings v-if="tab === 'mine'" ref="my" @edit="open($event)" />
@@ -257,7 +274,7 @@ const bring = async () => { if (await run(() => post('/api/fittings/import?go=1'
               </template>
             </div>
             <div class="bar-end">
-              <button type="button" class="filter-btn" :class="{ on: filterOpen || filterCount > 0, expanded: filterOpen }" :aria-expanded="filterOpen" @click="filterOpen = !filterOpen">
+              <button type="button" class="filter-btn" :class="{ on: filterOpen || filterCount > 0, expanded: filterOpen }" :aria-expanded="filterOpen" :data-tip="t('status.tip_filter')" @click="filterOpen = !filterOpen">
                 <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 3.5h12L9.5 8.5v4l-3 1.5V8.5z" /></svg>
                 <span>{{ t('filter') }}</span>
                 <b v-if="filterCount" class="f-badge num">{{ filterCount }}</b>
@@ -286,27 +303,36 @@ const bring = async () => { if (await run(() => post('/api/fittings/import?go=1'
             </div>
           </div>
         </div>
-        <div v-if="days.length" class="table-wrap wideonly"><table class="sheet"><thead><tr><th>{{ t('f.date') }}</th><th>{{ t('fit.name') }}</th><th>{{ t('f.phone') }}</th><th>{{ t('f.wedding_date') }}</th><th>{{ t('fit.channel') }}</th><th>{{ t('fit.time') }}</th><th>{{ t('f.reporter_id') }}</th><th>{{ t('f.stylist_id') }}</th><th>{{ t('f.notes') }}</th><th>{{ t('f.result') }}</th><th></th></tr></thead>
-          <tbody v-for="d in days" :key="d.date"><tr v-for="(f, i) in d.items" :key="f.id" :data-fid="f.id" :class="[rowTint(f), { peeking: peeking?.id === f.id }]" @pointerenter="hoveredId = f.id" @pointerleave="hoveredId === f.id && (hoveredId = 0)">
-            <td v-if="!i" :rowspan="d.items.length" class="date" :class="{ now: d.date === data!.today }"><b class="num">{{ +d.date.slice(5, 7) }}.{{ +d.date.slice(8) }}</b><span class="small muted">{{ q ? d.date.slice(0, 4) : weekday(d.date) }}</span><button v-if="may('fittings.edit')" type="button" class="btn bare day-add" :title="t('fit.add')" :aria-label="`${t('fit.add')} ${dayLabel(d.date)}`" @click="open(undefined, d.date)"><Icon name="plus" /></button></td>
-            <td v-for="[k, l, max] in TEXT" :key="k" :class="{ cell: editing(f, k), num: k !== 'name', 'phone-col': k === 'phone' }" @click="edit(f, k)">
-              <span :class="{ ghost: editing(f, k), 'phone-wrap': k === 'phone' && f.phone && !f.phone_masked }"><span :class="k === 'name' ? ['cname', `f-${f.result}`] : ''">{{ (k === 'phone' ? formatPhone(f.phone) : (f as any)[k]) || '\u00a0' }}</span><button v-if="k === 'phone' && f.phone && !f.phone_masked" type="button" class="copy-ico" :title="t('customer.copy_phone')" :aria-label="t('customer.copy_phone')" @click.stop="copy(f.phone)"><Icon name="copy" /></button><span v-if="k === 'name' && origin(f)" class="small muted src" :title="t('origin.from', { from: origin(f) })">{{ origin(f) }}</span></span>
-              <div v-if="editing(f, k)" class="over"><input v-model="draft" class="input" :maxlength="max" :aria-label="t(l)" @keydown.enter="typed(f, k)" @keydown.esc="cell = null" @blur="typed(f, k)" /></div></td>
-            <td class="num" :class="{ cell: editing(f, 'wedding_date'), pick: canEdit('wedding_date') }" @click="edit(f, 'wedding_date')">
-              <span :class="{ ghost: editing(f, 'wedding_date') }">{{ (f.wedding_tbd ? t('fit.tbd') : date(f.wedding_date)) || '\u00a0' }}</span>
-              <div v-if="editing(f, 'wedding_date')" class="over wide"><DateInput auto :model-value="f.wedding_date" :label="t('f.wedding_date')" @update:model-value="put(f, { wedding_date: $event, wedding_tbd: false })" @keydown.esc="cell = null" @focusout="leave" /></div></td>
-            <td :class="{ pick: canEdit('channel'), open: picking(f, 'channel') }" @click="openPop(f, 'channel', $event)"><span>{{ f.channel || '\u00a0' }}</span></td>
-            <td class="num" :class="{ pick: canEdit('time'), open: picking(f, 'time') }" @click="openPop(f, 'time', $event)"><span>{{ timeLabel(f.time) || '\u00a0' }}</span></td>
-            <td v-for="k in (['reporter_id', 'stylist_id'] as const)" :key="k" :class="{ pick: canEdit(k), open: picking(f, k) }" @click="openPop(f, k, $event)">
-              <span v-if="k === 'stylist_id' ? f.stylist : f.reporter || f.reporter_name" class="by">{{ k === 'stylist_id' ? f.stylist : f.reporter || f.reporter_name }}</span><span v-else>&nbsp;</span></td>
-            <td class="notes" :class="{ cell: editing(f, 'note') }" @click="edit(f, 'note')"><span :class="{ ghost: editing(f, 'note') }">{{ f.note || '\u00a0' }}</span>
-              <div v-if="editing(f, 'note')" class="over full"><input v-model="draft" class="input" maxlength="500" :aria-label="t('f.notes')" @keydown.enter="typed(f, 'note')" @keydown.esc="cell = null" @blur="typed(f, 'note')" /></div></td>
-            <td :class="{ pick: canEdit('result'), open: picking(f, 'result') }" @click="openPop(f, 'result', $event)"><span v-if="f.name" class="chip res-pill" :class="[`c-${RES_COLOR[f.result] ?? 'gray'}`, { strike: f.result === 'cancelled' }]" :title="t(`fit.r_${f.result}`)">{{ short(f.result) }}</span><span v-else>&nbsp;</span></td>
+        <div v-if="days.length" class="table-wrap wideonly"><table class="sheet"><thead v-on="headDrag" @click.capture="headClick" @contextmenu.prevent="arrangeCols"><tr><th :data-tip="t('columns.hint')">{{ t('f.date') }}</th><th :data-tip="t('columns.hint')">{{ t('fit.name') }}</th><th v-for="col in fitColumns" :key="col.key" :data-col="col.key" class="col-drag" :class="{ 'col-dragging': draggingCol === col.key }" :data-tip="t('columns.drag_hint')">{{ t(col.name) }}</th><th :data-tip="t('columns.hint')"></th></tr></thead>
+          <tbody v-for="d in days" :key="d.date"><tr v-for="(f, i) in d.items" :key="f.id" :data-fid="f.id" :data-tip="rowTip(d.date, f)" :class="[rowTint(f), { peeking: peeking?.id === f.id }]" @pointerenter="hoveredId = f.id" @pointerleave="hoveredId === f.id && (hoveredId = 0)">
+            <td v-if="!i" :rowspan="d.items.length" class="date" :class="{ now: d.date === data!.today }"><div class="date-cell"><b class="num">{{ +d.date.slice(5, 7) }}.{{ +d.date.slice(8) }}</b><span class="small muted">{{ q ? d.date.slice(0, 4) : weekday(d.date) }}</span><button v-if="may('fittings.edit')" type="button" class="btn bare day-add" :title="t('fit.add')" :aria-label="`${t('fit.add')} ${dayLabel(d.date)}`" @click="open(undefined, d.date)"><Icon name="plus" /></button></div></td>
+            <td class="name-col" :class="{ cell: editing(f, 'name') }" @click="edit(f, 'name')">
+              <span :class="{ ghost: editing(f, 'name') }"><span :class="['cname', `f-${f.result}`]">{{ f.name || '\u00a0' }}</span><span v-if="origin(f)" class="small muted src" :title="t('origin.from', { from: origin(f) })">{{ origin(f) }}</span></span>
+              <div v-if="editing(f, 'name')" class="over"><input v-model="draft" class="input" maxlength="60" :aria-label="t('fit.name')" @keydown.enter="typed(f, 'name')" @keydown.esc="cell = null" @blur="typed(f, 'name')" /></div></td>
+            <template v-for="col in fitColumns" :key="col.key">
+              <td v-if="col.key === 'phone'" class="num phone-col" :class="{ cell: editing(f, 'phone') }" @click="edit(f, 'phone')">
+                <span :class="{ ghost: editing(f, 'phone'), 'phone-wrap': f.phone && !f.phone_masked }"><span>{{ formatPhone(f.phone) || '\u00a0' }}</span><button v-if="f.phone && !f.phone_masked" type="button" class="copy-ico" :title="t('customer.copy_phone')" :aria-label="t('customer.copy_phone')" @click.stop="copy(f.phone)"><Icon name="copy" /></button></span>
+                <div v-if="editing(f, 'phone')" class="over"><input v-model="draft" class="input" maxlength="30" :aria-label="t('f.phone')" @keydown.enter="typed(f, 'phone')" @keydown.esc="cell = null" @blur="typed(f, 'phone')" /></div></td>
+              <td v-else-if="col.key === 'wedding_date'" class="num" :class="{ cell: editing(f, 'wedding_date'), pick: canEdit('wedding_date') }" @click="edit(f, 'wedding_date')">
+                <span :class="{ ghost: editing(f, 'wedding_date') }">{{ (f.wedding_tbd ? t('fit.tbd') : date(f.wedding_date)) || '\u00a0' }}</span>
+                <div v-if="editing(f, 'wedding_date')" class="over wide"><DateInput auto :model-value="f.wedding_date" :label="t('f.wedding_date')" @update:model-value="put(f, { wedding_date: $event, wedding_tbd: false })" @keydown.esc="cell = null" @focusout="leave" /></div></td>
+              <td v-else-if="col.key === 'channel'" :class="{ pick: canEdit('channel'), open: picking(f, 'channel') }" @click="openPop(f, 'channel', $event)"><span>{{ f.channel || '\u00a0' }}</span></td>
+              <td v-else-if="col.key === 'time'" class="num" :class="{ pick: canEdit('time'), open: picking(f, 'time') }" @click="openPop(f, 'time', $event)"><span>{{ timeLabel(f.time) || '\u00a0' }}</span></td>
+              <td v-else-if="col.key === 'reporter_id'" :class="{ pick: canEdit('reporter_id'), open: picking(f, 'reporter_id') }" @click="openPop(f, 'reporter_id', $event)">
+                <span v-if="f.reporter || f.reporter_name" class="by">{{ f.reporter || f.reporter_name }}</span><span v-else>&nbsp;</span></td>
+              <td v-else-if="col.key === 'stylist_id'" :class="{ pick: canEdit('stylist_id'), open: picking(f, 'stylist_id') }" @click="openPop(f, 'stylist_id', $event)">
+                <span v-if="f.stylist" class="by">{{ f.stylist }}</span><span v-else>&nbsp;</span></td>
+              <td v-else-if="col.key === 'note'" class="notes" :class="{ cell: editing(f, 'note') }" @click="edit(f, 'note')"><span :class="{ ghost: editing(f, 'note') }">{{ f.note || '\u00a0' }}</span>
+                <div v-if="editing(f, 'note')" class="over full"><input v-model="draft" class="input" maxlength="500" :aria-label="t('f.notes')" @keydown.enter="typed(f, 'note')" @keydown.esc="cell = null" @blur="typed(f, 'note')" /></div></td>
+              <td v-else-if="col.key === 'result'" :class="{ pick: canEdit('result'), open: picking(f, 'result') }" @click="openPop(f, 'result', $event)"><span v-if="f.name" class="chip res-pill" :class="[`c-${RES_COLOR[f.result] ?? 'gray'}`, { strike: f.result === 'cancelled' }]" :title="t(`fit.r_${f.result}`)">{{ short(f.result) }}</span><span v-else>&nbsp;</span></td>
+            </template>
             <td class="act-col"><RouterLink class="btn bare open-link" :to="`/fittings/${f.id}`">{{ t('fit.open_one') }}</RouterLink></td></tr></tbody></table></div>
         <div class="phoneonly stack"><section v-for="d in days" :key="d.date" class="m-day"><header><h2>{{ dayLabel(d.date) }}</h2><button v-if="may('fittings.edit')" class="btn bare" :aria-label="t('fit.add')" @click="open(undefined, d.date)"><Icon name="plus" /></button></header>
           <ul class="list"><li v-for="f in d.items" :key="f.id"><RouterLink class="item" :to="`/fittings/${f.id}`"><span class="num clock">{{ timeLabel(f.time) || '–' }}</span><span class="grow"><b :class="`f-${f.result}`">{{ f.name || f.note }}</b><br /><span class="small muted">{{ [f.stylist, origin(f), f.name ? f.note : '', f.result === 'booked' ? '' : short(f.result)].filter(Boolean).join(' · ') }}</span></span></RouterLink></li></ul></section></div>
         <p v-if="data && !days.length" class="empty">{{ t(q || person || result ? 'fit.none_found' : 'fit.none') }}</p>
       </section>
+      <div ref="colMenu" class="columns" popover role="group" :aria-label="t('columns.title')"><p class="col-tip">{{ t('columns.menu_tip') }}</p><label v-for="x in fitOffered" :key="x.key" class="check"><input type="checkbox" :checked="fitHas(x.key)" @change="toggleFitCol(x.key)" />{{ t(x.name) }}</label>
+        <button class="btn bare" :disabled="fitIsUsual" @click="usualFitCols">{{ t('columns.usual') }}</button></div>
       <div v-if="menuPop" ref="pop" class="pop picker" :class="{ time: menuPop.key === 'time' }" popover="manual" role="dialog" :aria-label="t(menuPop.key === 'channel' ? 'fit.channel' : menuPop.key === 'time' ? 'fit.time' : `f.${menuPop.key}`)" @keydown="movePop">
         <template v-if="menuPop.key === 'result'">
           <button v-for="r in RESULTS" :key="r" type="button" class="opt" :class="{ on: menuPop.f.result === r }" @click="pickVal(r)"><span class="chip" :class="`c-${RES_COLOR[r] ?? 'gray'}`">{{ t(`fit.r_${r}`) }}</span></button>
@@ -361,7 +387,7 @@ const bring = async () => { if (await run(() => post('/api/fittings/import?go=1'
 .head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; }
 .head-left { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-width: 0; }
 .head h1 { font-size: 24px; line-height: 1.25; }
-.count-pill { display: inline-flex; align-items: center; height: 22px; padding: 0 9px; border-radius: 999px; background: var(--sunken); color: var(--muted); font-size: 12px; font-weight: 600; }
+.count-pill { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: var(--r-s); background: var(--sunken); color: var(--muted); font-size: 12px; font-weight: 600; }
 .head-actions { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 .act { min-height: 32px; padding: 4px 10px; border-radius: var(--r-s); font-size: 13px; color: var(--muted); cursor: pointer; }
 .act:hover { color: var(--ink); background: var(--surface); box-shadow: var(--rest); }
@@ -372,14 +398,14 @@ const bring = async () => { if (await run(() => post('/api/fittings/import?go=1'
 .card-head::before { content: ''; position: absolute; inset: -1px -1px auto; height: var(--r-l); background: var(--bg); z-index: -1; pointer-events: none; }
 .bar-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 14px; padding: 10px 16px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); border-radius: var(--r-l) var(--r-l) 0 0; background: var(--surface); margin-top: -1px; }
 .bar-left { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-width: 0; }
-.month { display: inline-flex; align-items: center; gap: 2px; }
+.month { display: inline-flex; align-items: center; gap: 2px; margin-left: -6px; }
 .m-nav { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--r-s); background: none; color: var(--muted); transition: background .15s, color .15s; }
 .m-nav:hover { background: var(--sunken); color: var(--ink); }
 .m-nav svg { width: 16px; height: 16px; }
 .m-title { min-width: 84px; text-align: center; font-size: 15px; font-weight: 600; color: var(--ink); }
 .sep { width: 1px; height: 16px; background: var(--line); flex: none; }
 .turns { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.turn-chip { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 9px; border-radius: 999px; background: color-mix(in oklab, var(--sunken) 65%, transparent); color: var(--muted); font-size: 12.5px; white-space: nowrap; }
+.turn-chip { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 8px; border-radius: var(--r-s); background: color-mix(in oklab, var(--sunken) 65%, transparent); color: var(--muted); font-size: 12.5px; white-space: nowrap; }
 .turn-chip b { font-weight: 600; }
 .turn-chip.next { background: var(--accent-soft); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--accent) 45%, transparent); color: var(--ink); font-weight: 500; }
 .turn-chip.off { opacity: .45; }
@@ -388,12 +414,12 @@ const bring = async () => { if (await run(() => post('/api/fittings/import?go=1'
 .filter-btn { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border: 0; border-radius: var(--r-s); background: none; color: var(--muted); font-size: 13px; white-space: nowrap; transition: background .15s, color .15s; }
 .filter-btn:hover { background: var(--sunken); color: var(--ink); }
 .filter-btn.on { background: var(--sunken); color: var(--ink); font-weight: 500; }
-.filter-btn .f-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 17px; height: 17px; padding: 0 5px; border-radius: 999px; background: var(--fill); color: var(--on-fill); font-size: 11px; font-weight: 600; }
+.filter-btn .f-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 17px; height: 17px; padding: 0 5px; border-radius: var(--r-s); background: var(--fill); color: var(--on-fill); font-size: 11px; font-weight: 600; }
 .filter-btn .chev { width: 12px; height: 12px; background: currentColor; opacity: .65; transition: rotate .16s;
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 5l4 4 4-4'/%3E%3C/svg%3E") center / contain no-repeat; }
 .filter-btn.expanded .chev { rotate: 180deg; }
 .active-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 7px 16px; border-bottom: 1px solid var(--line); background: color-mix(in oklab, var(--sunken) 30%, var(--surface)); }
-.achip { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 8px 0 10px; border: 0; border-radius: 999px; background: var(--surface); box-shadow: var(--rest); color: var(--ink); font-size: 12.5px; transition: background .15s; }
+.achip { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 7px 0 9px; border: 0; border-radius: var(--r-s); background: var(--surface); box-shadow: var(--rest); color: var(--ink); font-size: 12.5px; transition: background .15s; }
 .achip:hover { background: var(--sunken); }
 .achip .chip { font-size: 12.5px; color: inherit; }
 .achip .x { color: var(--muted); font-size: 14px; line-height: 1; }
@@ -408,32 +434,42 @@ const bring = async () => { if (await run(() => post('/api/fittings/import?go=1'
 .sub-end select { width: auto; max-width: 150px; min-height: 30px; height: 30px; padding: 0 9px; border-radius: var(--r-s); background: var(--surface); box-shadow: var(--rest); color: var(--muted); font-size: 13px; cursor: pointer; }
 .sub-end select.on { box-shadow: 0 0 0 1px color-mix(in oklab, var(--accent) 65%, transparent); color: var(--ink); font-weight: 500; }
 .reset-btn { min-height: 28px; padding: 0 8px; font-size: 12.5px; color: var(--accent); }
-.table-wrap { overflow-x: auto; }
-.src { margin-left: 5px; font-size: 11.5px; }
+.table-wrap { overflow-x: auto; scrollbar-width: thin; }
+.src { margin-left: 10px; font-size: 11.5px; }
 .phone-col { color: var(--muted); }
 .phone-wrap { display: inline-flex; align-items: center; gap: 2px; }
-.copy-ico { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--muted); opacity: 0; cursor: pointer; transition: opacity .15s, background .15s, color .15s; }
+.copy-ico { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--muted); opacity: 0; cursor: pointer; transition: opacity .15s, background .15s, color .15s; }
 .copy-ico svg { width: 12px; height: 12px; }
 @media (hover: hover) { td:hover .copy-ico, .copy-ico:focus-visible { opacity: 1; } .copy-ico:hover { background: var(--sunken); color: var(--accent); } }
 .sr { position: absolute; width: 1px; height: 1px; opacity: 0; } .btn:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
 .by { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 .r { text-align: right; }
-.sheet { width: 100%; min-width: 820px; border-collapse: collapse; }
-.sheet thead th { padding: 10px 8px; font-size: 12px; font-weight: 500; color: var(--muted); background: color-mix(in oklab, var(--sunken) 24%, var(--surface)); border-bottom: 1px solid var(--line); white-space: nowrap; }
-.sheet td { height: 48px; padding: 8px 8px; border-bottom: 1px solid color-mix(in oklab, var(--line) 75%, transparent); cursor: text; }
-.sheet :is(th, td):first-child { padding-left: 14px; }
-.sheet :is(th, td):last-child { padding-right: 12px; }
+.sheet { width: 100%; border-collapse: collapse; }
+.columns { position: fixed; inset: auto; margin: 0; padding: 8px; min-width: 184px; max-height: calc(100dvh - 16px); overflow: auto; border: 0; border-radius: var(--r-l); background: var(--surface); color: var(--ink); box-shadow: var(--lift), 0 0 0 1px var(--line); }
+.col-tip { padding: 4px 10px 7px; margin-bottom: 4px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 11.5px; }
+.columns .check { display: flex; align-items: center; padding: 7px 10px; border-radius: var(--r-s); cursor: pointer; } .columns .check:hover { background: var(--sunken); } .columns input { margin: 0; } .columns .btn { width: 100%; margin-top: 4px; }
+.sheet thead th.col-drag { cursor: grab; user-select: none; transition: background .15s, color .15s; }
+.sheet thead th.col-drag:hover { color: var(--ink); background: color-mix(in oklab, var(--sunken) 48%, var(--surface)); }
+.sheet thead th.col-dragging { opacity: .65; background: var(--sunken) !important; color: var(--ink) !important; cursor: grabbing; }
+.sheet thead th { padding: 10px 10px; font-size: 12px; font-weight: 500; color: var(--muted); background: color-mix(in oklab, var(--sunken) 24%, var(--surface)); border-bottom: 1px solid var(--line); white-space: nowrap; }
+.sheet thead th:first-child { padding-left: 16px; }
+.sheet thead th:nth-child(2) { padding-left: 14px; }
+.sheet thead th:last-child { padding-right: 14px; }
+.sheet td { height: 48px; padding: 8px 10px; border-bottom: 1px solid color-mix(in oklab, var(--line) 75%, transparent); cursor: text; }
+.sheet td.name-col { padding-left: 14px; }
+.sheet td.act-col { padding-right: 14px; }
 .sheet td.cell { position: relative; }
 .sheet td:not(.notes) { white-space: nowrap; }
 .sheet td:first-child, .sheet td:last-child { border-radius: 0; }
 .sheet tbody:last-of-type tr:last-child td { border-bottom: 0; }
-.sheet tbody:last-of-type tr:last-child td:first-child { border-bottom-left-radius: var(--r-l); }
-.sheet tbody:last-of-type tr:last-child td:last-child { border-bottom-right-radius: var(--r-l); }
+.sheet tbody:last-of-type tr:first-child td.date { border-bottom: 0; border-bottom-left-radius: var(--r-l); }
+.sheet tbody:last-of-type tr:last-child td.act-col { border-bottom-right-radius: var(--r-l); }
 .cname { font-weight: 600; color: var(--ink); }
+.sheet :is(.f-tried, .f-left) { padding: 1px 5px; margin-inline: -5px; border-radius: 4px; }
 .notes { min-width: 110px; max-width: 240px; }
 .act-col { text-align: right; }
 .open-link { min-height: 28px; padding: 3px 6px; font-size: 12.5px; }
-.res-pill { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px 3px 7px; border-radius: 999px; font-size: 12px; font-weight: 500; line-height: 17px; color: var(--ink); background: hsl(var(--h) var(--s, 60%) 50% / .11); }
+.res-pill { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px 3px 7px; border-radius: var(--r-s); font-size: 12px; font-weight: 500; line-height: 17px; color: var(--ink); background: hsl(var(--h) var(--s, 60%) 50% / .11); }
 [data-theme='dark'] .res-pill { background: hsl(var(--h) var(--s, 60%) 55% / .16); }
 .res-pill.strike { text-decoration: line-through; color: var(--muted); }
 .ghost { visibility: hidden; }
@@ -456,10 +492,11 @@ const bring = async () => { if (await run(() => post('/api/fittings/import?go=1'
 .sheet tr:is(.r-today, .r-tomorrow, .r-resched) td:not(.date) { background: var(--tint-row); }
 @media (hover: hover) { .sheet tbody tr:is(.r-today, .r-tomorrow, .r-resched):hover td:not(.date) { background: var(--tint-row-hi); } }
 .sheet tbody tr:last-child td { border-bottom: 1px solid var(--line); }
-.date { vertical-align: top; cursor: default; border-right: 1px solid var(--line); background: none !important; padding-top: 12px !important; }
-.date b { margin-right: 6px; font-size: 15px; }
+.date { vertical-align: top; cursor: default; border-right: 1px solid var(--line); background: none !important; padding: 0 10px 0 16px !important; }
+.date-cell { display: flex; align-items: center; gap: 6px; height: 48px; white-space: nowrap; }
+.date b { font-size: 14px; font-weight: 600; }
 .date.now b { color: var(--accent); text-decoration: underline; text-underline-offset: 4px; }
-.day-add { min-height: 24px; padding: 2px 4px; margin-left: 2px; opacity: .55; }
+.day-add { min-height: 24px; padding: 2px 4px; margin-left: auto; opacity: .5; }
 .day-add:hover { opacity: 1; }
 .date svg { width: 14px; height: 14px; }
 .picker { position: fixed; inset: auto; margin: 0; min-width: 120px; max-width: min(260px, calc(100vw - 16px)); max-height: min(480px, calc(100dvh - 16px)); overflow-y: auto; scrollbar-width: thin; padding: 6px; border: 0; border-radius: var(--r-l); background: var(--surface); color: var(--ink); box-shadow: var(--lift), 0 0 0 1px var(--line); }
@@ -493,7 +530,7 @@ const bring = async () => { if (await run(() => post('/api/fittings/import?go=1'
 .m-day:last-child { border-bottom: 0; }
 .m-day > header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
 @media (max-width: 760px) {
-  .wideonly { display: none; }
+  .wideonly, .desk { display: none; }
   .phoneonly { display: grid; gap: 0; }
   .sheet-card { border-radius: var(--r); }
   .card-head { position: static; } .card-head::before { display: none; }
