@@ -12,6 +12,7 @@ import Modal from '../components/Modal.vue'
 import Picker from '../components/Picker.vue'
 import { money } from '../goods'
 import { date, dateTime, t } from '../i18n'
+import { formatPhone } from '../search'
 import { ask, may, RELATIONS, sourceName, useAction, useLoad } from '../store'
 
 const route = useRoute(), router = useRouter()
@@ -58,7 +59,7 @@ async function restore() { if (await run(() => post(`${url}/restore`), t('saved'
         </div>
         <div class="stack">
           <section class="panel pad"><dl>
-            <dt>{{ t('f.phone') }}</dt><dd class="num">{{ phone || '—' }}<Copy v-if="phone && (!c.phone_masked || shown)" :text="phone" /> <button v-if="c.phone_masked && !shown && may('customers.phone')" class="btn bare small" @click="reveal">{{ t('customer.reveal') }}</button></dd>
+            <dt>{{ t('f.phone') }}</dt><dd class="num">{{ formatPhone(phone) || '—' }}<Copy v-if="phone && (!c.phone_masked || shown)" :text="phone" /> <button v-if="c.phone_masked && !shown && may('customers.phone')" class="btn bare small" @click="reveal">{{ t('customer.reveal') }}</button></dd>
             <dt>{{ t('f.wechat') }}</dt><dd>{{ c.wechat || '—' }}<Copy v-if="c.wechat" :text="c.wechat" /></dd>
             <dt>{{ t('f.partner_name') }}</dt><dd>{{ c.partner_name || '—' }}</dd>
             <dt>{{ t('f.wedding_date') }}</dt><dd>{{ date(c.wedding_date) || '—' }}</dd>

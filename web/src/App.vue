@@ -148,7 +148,7 @@ aside nav a.on .ico { background: var(--surface); box-shadow: 0 0 0 1px var(--li
 /* In the program's window it stands in the title strip, beside the buttons of the window. */
 [data-framed] .themes { position: absolute; top: 4px; right: calc(var(--win) + 10px); padding: 0; background: none; }
 [data-framed] .themes button, [data-framed][data-touch] .themes button { width: 32px; height: 26px; }
-.top { position: sticky; top: 0; z-index: 5; display: flex; gap: 12px; align-items: center; padding: calc(14px + var(--cap)) max(32px, calc((100% - 1160px) / 2 + 32px)) 14px; background: var(--bg); justify-content: space-between; }
+.top { position: sticky; top: 0; z-index: 5; display: flex; gap: 12px; align-items: center; padding: calc(12px + var(--cap)) 28px 10px; background: var(--bg); justify-content: space-between; }
 .search { flex: 1; min-width: 0; max-width: 460px; display: flex; align-items: center; gap: 8px; padding: 0 11px; border-radius: var(--r); background: var(--surface); box-shadow: var(--rest); color: var(--muted); transition: background .18s, box-shadow .18s; }
 .search:focus-within { background: var(--hi); box-shadow: var(--rest), 0 0 0 1px var(--accent); }
 .search input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; min-height: 36px; color: var(--ink); }

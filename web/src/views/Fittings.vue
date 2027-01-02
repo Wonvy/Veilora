@@ -10,10 +10,12 @@ import Modal from '../components/Modal.vue'
 import MyFittings from '../components/MyFittings.vue'
 import Switch from '../components/Switch.vue'
 import TurnsForm from '../components/TurnsForm.vue'
+import { copy } from '../copy'
 import { addDays, addMonths, iso } from '../days'
 import { nextUp, origin, patch, RESULTS, short, timeLabel, WORDS, type Fitting, type Person, type Turn } from '../fittings'
 import { date, dayLabel, monthLabel, t, weekday } from '../i18n'
 import type { Origin } from '../origins'
+import { formatPhone } from '../search'
 import { app, may, sourceName, useAction, useLoad } from '../store'
 const route = useRoute(), router = useRouter()
 /** Searching goes through every month. */
@@ -192,7 +194,7 @@ const bring = async () => { if (await run(() => post('/api/fittings/import?go=1'
         <tbody v-for="d in days" :key="d.date"><tr v-for="(f, i) in d.items" :key="f.id" :class="rowTint(f)">
           <td v-if="!i" :rowspan="d.items.length" class="date" :class="{ now: d.date === data!.today }"><b class="num">{{ +d.date.slice(5, 7) }}.{{ +d.date.slice(8) }}</b><span class="small muted">{{ q ? d.date.slice(0, 4) : weekday(d.date) }}</span><button v-if="may('fittings.edit')" class="btn bare" :title="t('fit.add')" :aria-label="`${t('fit.add')} ${dayLabel(d.date)}`" @click="open(undefined, d.date)"><Icon name="plus" /></button></td>
           <td v-for="[k, l, max] in TEXT" :key="k" :class="{ cell: editing(f, k), num: k !== 'name' }" @click="edit(f, k)">
-            <span :class="{ ghost: editing(f, k) }"><span :class="k === 'name' ? `f-${f.result}` : ''">{{ (f as any)[k] || '\u00a0' }}</span><span v-if="k === 'name' && origin(f)" class="small muted src" :title="t('origin.from', { from: origin(f) })">{{ origin(f) }}</span></span>
+            <span :class="{ ghost: editing(f, k), 'phone-wrap': k === 'phone' && f.phone && !f.phone_masked }"><span :class="k === 'name' ? `f-${f.result}` : ''">{{ (k === 'phone' ? formatPhone(f.phone) : (f as any)[k]) || '\u00a0' }}</span><button v-if="k === 'phone' && f.phone && !f.phone_masked" type="button" class="copy-ico" :title="t('customer.copy_phone')" :aria-label="t('customer.copy_phone')" @click.stop="copy(f.phone)"><Icon name="copy" /></button><span v-if="k === 'name' && origin(f)" class="small muted src" :title="t('origin.from', { from: origin(f) })">{{ origin(f) }}</span></span>
             <div v-if="editing(f, k)" class="over"><input v-model="draft" class="input" :maxlength="max" :aria-label="t(l)" @keydown.enter="typed(f, k)" @keydown.esc="cell = null" @blur="typed(f, k)" /></div></td>
           <td class="num" :class="{ cell: editing(f, 'wedding_date'), pick: canEdit('wedding_date') }" @click="edit(f, 'wedding_date')">
             <span :class="{ ghost: editing(f, 'wedding_date') }">{{ (f.wedding_tbd ? t('fit.tbd') : date(f.wedding_date)) || '\u00a0' }}</span>
@@ -243,6 +245,10 @@ const bring = async () => { if (await run(() => post('/api/fittings/import?go=1'
 .menu { position: relative; } .menu summary { list-style: none; } .menu summary::-webkit-details-marker { display: none; }
 .menu .pop { position: absolute; right: 0; z-index: 4; display: grid; min-width: 160px; margin-top: 4px; padding: 6px; border-radius: var(--r); background: var(--surface); box-shadow: var(--lift), 0 0 0 1px var(--line); } .menu .pop .btn { justify-content: flex-start; padding: 8px 12px; color: var(--ink); }
 .src { margin-left: 8px; }
+.phone-wrap { display: inline-flex; align-items: center; gap: 4px; }
+.copy-ico { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--muted); opacity: 0; cursor: pointer; transition: opacity .15s, background .15s, color .15s; }
+.copy-ico svg { width: 13px; height: 13px; }
+@media (hover: hover) { td:hover .copy-ico, .copy-ico:focus-visible { opacity: 1; } .copy-ico:hover { background: var(--sunken); color: var(--accent); } }
 .sr { position: absolute; width: 1px; height: 1px; opacity: 0; } .btn:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
 .by { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
 .r { text-align: right; }
@@ -254,7 +260,7 @@ const bring = async () => { if (await run(() => post('/api/fittings/import?go=1'
 .sheet td.pick:not(.cell)::after { content: ''; display: inline-block; width: 14px; height: 14px; margin-left: 4px; vertical-align: -2px; background: var(--muted); opacity: 0; transition: opacity .15s, rotate .15s;
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 5l4 4 4-4'/%3E%3C/svg%3E") center / contain no-repeat; }
 @media (hover: hover) { .sheet td.pick:not(.cell):hover::after { opacity: 1; } }
-.sheet td.pick.open { background: var(--surface) !important; box-shadow: inset 0 0 0 1.5px var(--accent); border-radius: var(--r-s); }
+.sheet td.pick.open { background: var(--hi) !important; }
 .sheet td.pick.open::after { opacity: 1; rotate: 180deg; }
 /* Pale day and reschedule tints; they step back as soon as a visit has taken place. */
 .sheet tr.r-today { --tint-row: hsl(45 85% 58% / .13); --tint-row-hi: hsl(45 85% 58% / .21); }
@@ -267,10 +273,10 @@ const bring = async () => { if (await run(() => post('/api/fittings/import?go=1'
 @media (hover: hover) { .sheet tbody tr:is(.r-today, .r-tomorrow, .r-resched):hover td:not(.date) { background: var(--tint-row-hi); } }
 .sheet tbody tr:last-child td { border-bottom: 1px solid var(--line); } .date { vertical-align: top; cursor: default; border-right: 1px solid var(--line); border-radius: 0 !important; background: none !important; }
 .date b { margin-right: 6px; font-size: 16px; } .date.now b { color: var(--accent); text-decoration: underline; text-underline-offset: 4px; } .date .btn { min-height: 28px; padding: 2px 4px; } .date svg { width: 16px; height: 16px; }
-.picker { position: fixed; inset: auto; margin: 0; min-width: 120px; max-width: min(260px, calc(100vw - 16px)); max-height: min(340px, calc(100dvh - 16px)); overflow-y: auto; padding: 6px; border: 0; border-radius: var(--r-l); background: var(--surface); color: var(--ink); box-shadow: var(--lift), 0 0 0 1px var(--line); }
+.picker { position: fixed; inset: auto; margin: 0; min-width: 120px; max-width: min(260px, calc(100vw - 16px)); max-height: min(480px, calc(100dvh - 16px)); overflow-y: auto; scrollbar-width: thin; padding: 6px; border: 0; border-radius: var(--r-l); background: var(--surface); color: var(--ink); box-shadow: var(--lift), 0 0 0 1px var(--line); }
 .picker:popover-open { animation: rise .16s ease-out; }
 .picker.time { width: 248px; }
-.opts { max-height: 230px; overflow-y: auto; }
+.opts { max-height: min(400px, calc(100dvh - 110px)); overflow-y: auto; scrollbar-width: thin; }
 .opt { display: flex; align-items: center; gap: 16px; width: 100%; min-height: 36px; padding: 6px 12px; border: 0; border-radius: var(--r-s); background: none; color: inherit; text-align: left; white-space: nowrap; }
 .opt:is(:hover, :focus-visible) { background: var(--sunken); outline: 0; }
 .opt.on { color: var(--accent); font-weight: 600; }

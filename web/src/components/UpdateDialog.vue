@@ -26,7 +26,7 @@ const direct = computed(() => d.value.can_install && d.value.error !== 'update_n
       <button v-if="!d.skipped" class="btn bare skip" :disabled="busy" @click="skip">{{ t('update.skip') }}</button>
       <button class="btn" @click="close">{{ t('update.later') }}</button>
       <button v-if="direct" class="btn main" :disabled="busy" @click="run(installUpdate)">{{ t('update.install') }}</button>
-      <a v-else-if="d.page" class="btn main" :href="d.page" target="_blank" rel="noopener">{{ t('update.manual') }}</a>
+      <a v-else-if="d.page" class="btn main" :href="d.page">{{ t('update.manual') }}</a>
     </template>
   </Modal>
 </template>

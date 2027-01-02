@@ -55,7 +55,9 @@ fn main() {
             }
         }))
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_opener::init())
+        // External links are handed to the browser by on_new_window / on_navigation below; the plugin's
+        // JS click handler calls plugin:opener|open_url, which the page is deliberately not permitted to invoke.
+        .plugin(tauri_plugin_opener::Builder::new().open_js_links_on_click(false).build())
         .invoke_handler(tauri::generate_handler![autostart])
         .setup(move |app| {
             // For tests: keeps everything away from the real data.
