@@ -1,16 +1,18 @@
 <script setup lang="ts">
-import { computed, inject, nextTick, onUnmounted, ref, watch } from 'vue'
+import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api, get, post } from '../api'
 import AlsoFound from '../components/AlsoFound.vue'
 import AppointmentForm from '../components/AppointmentForm.vue'
 import Chips from '../components/Chips.vue'
 import ContextMenu, { type Action } from '../components/ContextMenu.vue'
+import Copy from '../components/Copy.vue'
 import CustomerForm from '../components/CustomerForm.vue'
 import DateInput from '../components/DateInput.vue'
 import Icon from '../components/Icon.vue'
 import Mark from '../components/Mark.vue'
 import Merge from '../components/Merge.vue'
+import Modal from '../components/Modal.vue'
 import { columns, isUsual, offered, toggleColumn, usualColumns } from '../columns'
 import { copy } from '../copy'
 import { iso } from '../days'
@@ -36,7 +38,38 @@ const tagLabels = computed(() => app.labels.filter((l) => l.kind === 'tag'))
 const stageTabs = computed(() => app.stages.filter((s) => s.active || s.code === val('stage')))
 const toggleTag = (id: number) => { const s = String(id); set('tags', (tags.value.includes(s) ? tags.value.filter((x) => x !== s) : [...tags.value, s]).join(',')) }
 const filters = ['stage', 'source', 'partner', 'partner_staff', 'tags', 'owner', 'creator', 'month', 'wedding', 'deleted']
+const extraFilters = ['source', 'partner', 'partner_staff', 'tags', 'owner', 'creator', 'month', 'wedding', 'deleted']
 const count = computed(() => filters.filter((k) => val(k)).length)
+const extraCount = computed(() => extraFilters.filter((k) => val(k)).length)
+const activeChips = computed(() => {
+  const out: { key: string; label: string; color?: string; drop: () => void }[] = []
+  const src = val('source')
+  if (src) {
+    const s = app.sources.find((x) => String(x.id) === src)
+    out.push({ key: 'source', label: `${t('f.source_id')}：${src === 'none' ? t('board.no_source') : s ? sourceName(s) : src}`, drop: () => set('source', '') })
+  }
+  if (val('partner')) out.push({ key: 'partner', label: `${t('f.partner_shop')}：${shop.value?.name ?? val('partner')}`, drop: () => setShop('') })
+  if (shop.value && val('partner_staff')) {
+    const st = val('partner_staff')
+    out.push({ key: 'partner_staff', label: `${t('f.partner_staff_id')}：${st === 'none' ? t('shops.no_staff') : shop.value.staff.find((x) => String(x.id) === st)?.name ?? st}`, drop: () => set('partner_staff', '') })
+  }
+  if (val('owner')) {
+    const ow = val('owner')
+    out.push({ key: 'owner', label: `${t('f.owner_id')}：${ow === 'none' ? t('unassigned') : app.users.find((u) => String(u.id) === ow)?.name ?? ow}`, drop: () => set('owner', '') })
+  }
+  if (val('creator')) {
+    const cr = val('creator')
+    out.push({ key: 'creator', label: `${t('f.creator')}：${app.users.find((u) => String(u.id) === cr)?.name ?? cr}`, drop: () => set('creator', '') })
+  }
+  if (val('month')) out.push({ key: 'month', label: `${t('f.month')}：${periodLabel(val('month'))}`, drop: () => set('month', '') })
+  if (val('wedding')) out.push({ key: 'wedding', label: `${t('f.wedding_date')}：${periodLabel(val('wedding'))}`, drop: () => set('wedding', '') })
+  for (const tid of tags.value) {
+    const l = tagLabels.value.find((x) => String(x.id) === tid)
+    if (l) out.push({ key: `tag-${tid}`, label: `#${l.name}`, color: l.color, drop: () => toggleTag(l.id) })
+  }
+  if (val('deleted')) out.push({ key: 'deleted', label: t('customers.deleted'), color: 'red', drop: () => set('deleted', '') })
+  return out
+})
 /** Dates of what happened start with the newest, everything else with the first. Mirrors the server. */
 const DOWN = ['recent', 'added', 'referrals']
 const by = computed(() => val('sort') || 'recent')
@@ -62,6 +95,44 @@ const all = () => run(async () => add(await get(`/api/customers/ids?${qs()}`)))
 const stop = () => { many.value = false; picked.clear() }
 /** A click opens the form right here. A deleted client cannot be edited, so that one opens as a page. */
 const editing = ref<any>(null), visiting = ref(0), merging = ref(0)
+const hoveredId = ref(0), peeking = ref<any>(null)
+let peekSeq = 0
+async function openPeek(c: any) {
+  const seq = ++peekSeq
+  peeking.value = { ...c }
+  try {
+    const full = await get(`/api/customers/${c.id}`)
+    if (seq === peekSeq && peeking.value?.id === c.id) Object.assign(peeking.value, full)
+  } catch { /* row data is already shown */ }
+}
+function editFromPeek() {
+  const c = peeking.value
+  peeking.value = null
+  if (c) edit(c)
+}
+function onKey(e: KeyboardEvent) {
+  if (e.metaKey || e.ctrlKey || e.altKey) return
+  if (peeking.value) {
+    if (e.code === 'Space' || e.key === ' ') { e.preventDefault(); peeking.value = null; return }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      const items = data.value?.items ?? [], i = items.findIndex((x: any) => x.id === peeking.value.id)
+      const next = items[i + (e.key === 'ArrowDown' ? 1 : -1)]
+      if (next) { e.preventDefault(); openPeek(next) }
+    }
+    return
+  }
+  if (e.code !== 'Space' && e.key !== ' ') return
+  const tEl = e.target as HTMLElement | null
+  if (tEl && (['INPUT', 'TEXTAREA', 'SELECT'].includes(tEl.tagName) || tEl.isContentEditable)) return
+  if (editing.value || visiting.value || merging.value || taking.value || menuPop.value || dating.value || context.value || document.querySelector('dialog[open]')) return
+  const cid = hoveredId.value || Number((document.activeElement as Element | null)?.closest('tr[data-cid]')?.getAttribute('data-cid') || 0)
+  const row = cid ? data.value?.items?.find((x: any) => x.id === cid) : null
+  if (!row) return
+  e.preventDefault()
+  openPeek(row)
+}
+onMounted(() => addEventListener('keydown', onKey))
+onUnmounted(() => removeEventListener('keydown', onKey))
 const visit = (c: any) => router.push(`/customers/${c.id}`)
 const edit = (c: any) => run(async () => (editing.value = await get(`/api/customers/${c.id}`)))
 let dismissed = false
@@ -280,11 +351,24 @@ function arrange(e: MouseEvent) {
             <button v-for="s in stageTabs" :key="s.code" type="button" role="tab" class="stab" :class="{ on: val('stage') === s.code }" :aria-selected="val('stage') === s.code" @click="set('stage', val('stage') === s.code ? '' : s.code)"><span class="chip" :class="`c-${s.color}`">{{ stageName(s) }}</span></button>
           </div>
           <div class="stage-end">
+            <button type="button" class="filter-btn" :class="{ on: open || extraCount > 0, expanded: open }" :aria-expanded="open" @click="open = !open">
+              <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 3.5h12L9.5 8.5v4l-3 1.5V8.5z" /></svg>
+              <span>{{ t('filter') }}</span>
+              <b v-if="extraCount" class="f-badge num">{{ extraCount }}</b>
+              <i class="chev" aria-hidden="true" />
+            </button>
             <span class="order"><select :value="by" :aria-label="t('sort')" @change="order(pick($event), DOWN.includes(pick($event)))"><option v-for="s in ['recent', 'added', 'name', 'wedding', 'source', ...(may('customers.all') ? ['owner'] : []), 'referrals']" :key="s" :value="s">{{ t(`sort.${s}`) }}</option></select><button type="button" class="dir-btn by on" :aria-label="t(down ? 'sort.desc' : 'sort.asc')" :title="t(down ? 'sort.desc' : 'sort.asc')" @click="order(by)"><i :class="{ down }" /></button></span>
-            <button v-if="may('customers.delete')" type="button" class="del-btn" :class="{ on: !!val('deleted') }" :aria-pressed="!!val('deleted')" @click="set('deleted', val('deleted') ? '' : '1')">{{ t('customers.deleted') }}</button>
           </div>
         </div>
-        <div class="sub-bar">
+        <div v-if="!open && activeChips.length" class="active-bar">
+          <button v-for="ch in activeChips" :key="ch.key" type="button" class="achip" @click="ch.drop">
+            <span v-if="ch.color" class="chip" :class="`c-${ch.color}`">{{ ch.label }}</span>
+            <span v-else>{{ ch.label }}</span>
+            <span class="x" aria-hidden="true">×</span>
+          </button>
+          <button type="button" class="btn bare reset-btn" @click="clear">{{ t('filter.clear') }}</button>
+        </div>
+        <div v-if="open" class="sub-bar">
           <div class="sub-row">
             <select :class="{ on: !!val('source') }" :value="val('source')" :aria-label="t('f.source_id')" @change="set('source', pick($event))"><option value="">{{ t('f.source_id') }}</option><option value="none">{{ t('board.no_source') }}</option><option v-for="s in app.sources" :key="s.id" :value="s.id">{{ sourceName(s) }}</option></select>
             <select v-if="app.partners.length" :class="{ on: !!val('partner') }" :value="val('partner')" :aria-label="t('f.partner_shop')" @change="setShop(pick($event))"><option value="">{{ t('f.partner_shop') }}</option><option v-for="p in app.partners" :key="p.id" :value="p.id">{{ p.name }}</option></select>
@@ -293,9 +377,13 @@ function arrange(e: MouseEvent) {
             <select v-if="may('customers.all')" :class="{ on: !!val('creator') }" :value="val('creator')" :aria-label="t('f.creator')" @change="set('creator', pick($event))"><option value="">{{ t('f.creator') }}</option><option v-for="u in app.users" :key="u.id" :value="u.id">{{ u.name }}</option></select>
             <div class="month-chip" :class="{ on: !!val('month') }"><span class="m-lbl">{{ t('f.month') }}</span><DateInput month :model-value="val('month')" :label="t('f.month')" @update:model-value="set('month', $event)" /></div>
             <div class="month-chip" :class="{ on: !!val('wedding') }"><span class="m-lbl">{{ t('f.wedding_date') }}</span><DateInput month :model-value="val('wedding')" :label="t('f.wedding_date')" @update:model-value="set('wedding', $event)" /></div>
-            <button v-if="count" type="button" class="btn bare reset-btn" @click="clear">{{ t('filter.clear') }}</button>
+            <div class="sub-end">
+              <button v-if="may('customers.delete')" type="button" class="del-btn" :class="{ on: !!val('deleted') }" :aria-pressed="!!val('deleted')" @click="set('deleted', val('deleted') ? '' : '1')">{{ t('customers.deleted') }}</button>
+              <button v-if="count" type="button" class="btn bare reset-btn" @click="clear">{{ t('filter.clear') }}</button>
+            </div>
           </div>
           <div v-if="tagLabels.length" class="tag-inline">
+            <span class="tag-lbl">{{ t('f.tags') }}</span>
             <button v-for="l in tagLabels" :key="l.id" type="button" class="tag" :class="{ on: tags.includes(String(l.id)) }" :aria-pressed="tags.includes(String(l.id))" @click="toggleTag(l.id)"><span class="chip" :class="`c-${l.color}`">#{{ l.name }}</span></button>
           </div>
         </div>
@@ -303,7 +391,7 @@ function arrange(e: MouseEvent) {
       <template v-if="data?.items.length">
         <div class="desk table-wrap"><table>
           <thead :title="t('columns.hint')" @contextmenu.prevent="arrange"><tr><th v-if="choosing" class="tick"><input type="checkbox" :checked="whole" :aria-label="t('pick.page')" @change="togglePage" /></th><th :aria-sort="aria('name')"><button class="by" :class="{ on: by === 'name' }" @click="order('name')">{{ t('f.name') }}<i :class="{ down }" /></button></th><th v-for="x in columns" :key="x.key" :aria-sort="x.sort ? aria(x.sort) : undefined"><button v-if="x.sort" class="by" :class="{ on: by === x.sort }" @click="order(x.sort)">{{ t(x.name) }}<i :class="{ down }" /></button><template v-else>{{ t(x.name) }}</template></th></tr></thead>
-          <tbody><tr v-for="c in data.items" :key="c.id" :class="{ chosen: choosing && picked.has(c.id) }" @click="enter(c)" @contextmenu.prevent="rightClick(c, $event)">
+          <tbody><tr v-for="c in data.items" :key="c.id" :data-cid="c.id" :class="{ chosen: choosing && picked.has(c.id), peeking: peeking?.id === c.id }" @pointerenter="hoveredId = c.id" @pointerleave="hoveredId === c.id && (hoveredId = 0)" @click="enter(c)" @contextmenu.prevent="rightClick(c, $event)">
             <td v-if="choosing" class="tick"><input type="checkbox" :checked="picked.has(c.id)" :aria-label="c.name" @click.stop @change="toggle(c.id)" /></td>
             <td><RouterLink :to="`/customers/${c.id}`" class="name" @click.capture.stop="follow(c, $event)"><Mark :text="c.name" :q="val('q')" :span="c.span" /></RouterLink> <span v-if="c.referral_count" class="small muted">{{ t('customers.introduced', { n: c.referral_count }) }}</span>
               <div v-if="!has('stage') || c.tag_ids?.length" class="chips-row"><button v-if="!has('stage') && !fixed" type="button" class="chip pick-chip" :class="[`c-${stageColor(c.stage)}`, { open: picking(c, 'stage') }]" :aria-label="t('f.stage')" @click.stop="openPop(c, 'stage', $event)">{{ stageName(c.stage) }}</button><Chips :stage="!has('stage') && fixed ? c.stage : undefined" :tags="c.tag_ids" /></div>
@@ -368,6 +456,37 @@ function arrange(e: MouseEvent) {
     <div ref="menu" class="columns" popover role="group" :aria-label="t('columns.title')"><label v-for="x in offered" :key="x.key" class="check"><input type="checkbox" :checked="has(x.key)" @change="toggleColumn(x.key)" />{{ t(x.name) }}</label>
       <button class="btn bare" :disabled="isUsual" @click="usualColumns">{{ t('columns.usual') }}</button></div>
     <ContextMenu v-if="context" v-bind="context" @close="context = null" />
+    <Modal v-if="peeking" :title="peeking.name" @close="peeking = null">
+      <div class="stack peek-body">
+        <div class="peek-top">
+          <span class="chip stage-cell" :class="`c-${stageColor(peeking.stage)}`">{{ stageName(peeking.stage) }}</span>
+          <Chips :tags="peeking.tag_ids" />
+        </div>
+        <dl class="kv peek-kv">
+          <dt>{{ t('f.phone') }}</dt><dd class="num">{{ formatPhone(peeking.phone) || '—' }}<Copy v-if="peeking.phone && !peeking.phone_masked" :text="peeking.phone" /></dd>
+          <template v-if="peeking.wechat"><dt>{{ t('f.wechat') }}</dt><dd>{{ peeking.wechat }}<Copy :text="peeking.wechat" /></dd></template>
+          <template v-if="peeking.partner_name"><dt>{{ t('f.partner_name') }}</dt><dd>{{ peeking.partner_name }}</dd></template>
+          <dt>{{ t('f.wedding_date') }}</dt><dd class="num">{{ date(peeking.wedding_date) || '—' }}</dd>
+          <dt>{{ t('f.source_id') }}</dt><dd>{{ sourceText(peeking) || '—' }}</dd>
+          <dt>{{ t('f.owner_id') }}</dt><dd>{{ peeking.owner_name || t('unassigned') }}</dd>
+          <dt>{{ t('created') }}</dt><dd class="num muted">{{ dateTime(peeking.created_at) }}<template v-if="peeking.creator_name"> · {{ peeking.creator_name }}</template></dd>
+        </dl>
+        <div v-if="peeking.notes" class="note peek-notes">{{ peeking.notes }}</div>
+        <div v-if="peeking.orders?.length" class="peek-sec">
+          <p class="small muted">{{ t('nav.orders') }}</p>
+          <ul class="list"><li v-for="o in peeking.orders" :key="o.id"><RouterLink class="item peek-item" :to="`/orders/${o.id}`" @click="peeking = null"><b class="num">{{ o.no }}</b><span class="grow small muted">{{ o.goods }}</span><span class="chip" :class="`o-${o.status}`">{{ t(`ostate.${o.status}`) }}</span></RouterLink></li></ul>
+        </div>
+        <div v-if="peeking.referrals?.length" class="peek-sec">
+          <p class="small muted">{{ t('customer.referrals') }}</p>
+          <div class="row"><span v-for="r in peeking.referrals" :key="r.customer_id" class="small">{{ r.name }}</span></div>
+        </div>
+      </div>
+      <template #footer>
+        <span class="peek-hint small muted">Space · ↑↓ · Esc</span>
+        <button v-if="!peeking.deleted_at && may('customers.edit')" type="button" class="btn" @click="editFromPeek">{{ t('customer.edit') }}</button>
+        <RouterLink class="btn main" :to="`/customers/${peeking.id}`" @click="peeking = null">{{ t('customer.open') }}</RouterLink>
+      </template>
+    </Modal>
     <CustomerForm v-if="editing" :customer="editing" link @close="editing = null" @saved="editing = null; load()" />
     <AppointmentForm v-if="visiting" :customer="visiting" @close="visiting = 0" @saved="visiting = 0; load()" />
     <Merge v-if="merging" :id="merging" @close="merging = 0" @saved="merging = 0; load()" />
@@ -442,6 +561,21 @@ td.pick.open .pick-val::after { opacity: 1; rotate: 180deg; }
 .stab.on { background: var(--sunken); color: var(--ink); font-weight: 600; }
 .stab .chip { font-size: 13px; color: inherit; }
 .stage-end { flex: none; display: flex; align-items: center; gap: 6px; }
+.filter-btn { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border: 0; border-radius: var(--r-s); background: none; color: var(--muted); font-size: 13px; white-space: nowrap; transition: background .15s, color .15s; }
+.filter-btn:hover { background: var(--sunken); color: var(--ink); }
+.filter-btn.on { background: var(--sunken); color: var(--ink); font-weight: 500; }
+.filter-btn .f-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 17px; height: 17px; padding: 0 5px; border-radius: 999px; background: var(--fill); color: var(--on-fill); font-size: 11px; font-weight: 600; }
+.filter-btn .chev { width: 12px; height: 12px; background: currentColor; opacity: .65; transition: rotate .16s;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 5l4 4 4-4'/%3E%3C/svg%3E") center / contain no-repeat; }
+.filter-btn.expanded .chev { rotate: 180deg; }
+.active-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 7px 16px; border-bottom: 1px solid var(--line); background: color-mix(in oklab, var(--sunken) 30%, var(--surface)); }
+.achip { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 8px 0 10px; border: 0; border-radius: 999px; background: var(--surface); box-shadow: var(--rest); color: var(--ink); font-size: 12.5px; transition: background .15s, box-shadow .15s; }
+.achip:hover { background: var(--sunken); }
+.achip .chip { font-size: 12.5px; color: inherit; }
+.achip .x { color: var(--muted); font-size: 14px; line-height: 1; }
+.achip:hover .x { color: var(--ink); }
+.sub-end { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
+.tag-lbl { font-size: 12px; color: var(--muted); margin-right: 4px; }
 .order { display: inline-flex; align-items: center; height: 30px; border-radius: var(--r-s); background: transparent; transition: background .15s; }
 .order:hover { background: var(--sunken); }
 .order select { width: auto; min-height: 30px; height: 30px; padding: 0 8px; border-radius: var(--r-s) 0 0 var(--r-s); background: none; box-shadow: none; color: var(--muted); font-size: 13px; cursor: pointer; }
@@ -451,7 +585,7 @@ td.pick.open .pick-val::after { opacity: 1; rotate: 180deg; }
 .del-btn { height: 30px; padding: 0 10px; border: 0; border-radius: var(--r-s); background: none; color: var(--muted); font-size: 13px; white-space: nowrap; transition: background .15s, color .15s; }
 .del-btn:hover { background: var(--sunken); color: var(--ink); }
 .del-btn.on { background: color-mix(in oklab, var(--bad) 12%, transparent); color: var(--bad); font-weight: 600; }
-.sub-bar { display: grid; gap: 6px; padding: 8px 16px; border-bottom: 1px solid var(--line); background: color-mix(in oklab, var(--sunken) 42%, var(--surface)); }
+.sub-bar { display: grid; gap: 8px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: color-mix(in oklab, var(--sunken) 42%, var(--surface)); animation: rise .16s ease-out; }
 .sub-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; }
 .sub-row select { width: auto; max-width: 152px; min-height: 30px; height: 30px; padding: 0 9px; border-radius: var(--r-s); background: transparent; box-shadow: none; color: var(--muted); font-size: 13px; cursor: pointer; transition: background .15s, color .15s, box-shadow .15s; }
 .sub-row select:is(:hover, :open) { color: var(--ink); background: var(--surface); box-shadow: var(--rest); }
@@ -465,7 +599,7 @@ td.pick.open .pick-val::after { opacity: 1; rotate: 180deg; }
 .month-chip :deep(.date > .input) { min-height: 28px; height: 28px; padding: 0 24px 0 6px; border-radius: 0 var(--r-s) var(--r-s) 0; background: none; box-shadow: none; font-size: 13px; color: var(--ink); }
 .month-chip :deep(.date > .input:hover), .month-chip :deep(.date > .input:focus) { background: none; box-shadow: none; }
 .month-chip :deep(.date > svg) { right: 6px; width: 13px; height: 13px; }
-.tag-inline { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-left: -3px; }
+.tag-inline { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .tag { display: inline-flex; align-items: center; height: 26px; border: 0; border-radius: 999px; padding: 0 9px; background: transparent; transition: background .15s, box-shadow .15s; }
 .tag:hover { background: var(--surface); box-shadow: var(--rest); }
 .tag.on { background: var(--surface); box-shadow: 0 0 0 1px color-mix(in oklab, var(--accent) 65%, transparent); }
@@ -499,11 +633,18 @@ tbody tr:active td { background: var(--sunken); }
 .name { font-weight: 600; color: var(--ink); transition: color .15s; }
 .line { display: block; }
 td:not(:first-child), th { white-space: nowrap; }
-[data-touch] .stab, [data-touch] .sub-row select, [data-touch] .month-chip, [data-touch] .order, [data-touch] .order select, [data-touch] .dir-btn, [data-touch] .del-btn { height: 42px; min-height: 42px; }
+[data-touch] .stab, [data-touch] .filter-btn, [data-touch] .sub-row select, [data-touch] .month-chip, [data-touch] .order, [data-touch] .order select, [data-touch] .dir-btn, [data-touch] .del-btn { height: 42px; min-height: 42px; }
 [data-touch] .month-chip :deep(.input) { height: 40px; min-height: 40px; }
 [data-touch] .tag { height: 36px; padding: 0 12px; }
 .tick { width: 1px; } .tick input, .box { width: 18px; height: 18px; margin: 0; display: block; accent-color: var(--accent); cursor: pointer; flex: none; } .box { pointer-events: none; }
-tr.chosen td, .item.chosen { background: var(--sunken); }
+tr.chosen td, tr.peeking td, .item.chosen { background: var(--sunken); }
+.peek-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.peek-kv { font-size: 14px; }
+.peek-kv dd { display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; }
+.peek-notes { white-space: pre-wrap; line-height: 1.65; color: var(--ink); }
+.peek-sec { display: grid; gap: 6px; }
+.peek-item { padding: 8px 10px; border-radius: var(--r-s); }
+.peek-hint { margin-right: auto; font-size: 12px; opacity: .75; }
 .picks { position: sticky; bottom: calc(18px + var(--status)); z-index: 4; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; width: fit-content; max-width: 100%; margin: 0 auto; padding: 8px 10px 8px 18px; border-radius: var(--r-l); background: var(--surface); box-shadow: var(--lift), 0 0 0 1px var(--line); --hi: var(--sunken); }
 .picks .main { margin-left: 8px; }
 /* The table is too wide for an upright tablet. */
@@ -519,7 +660,9 @@ tr.chosen td, .item.chosen { background: var(--sunken); }
   .sub-bar { padding: 10px 12px; }
   .sub-row { width: 100%; gap: 8px; }
   .sub-row select { width: calc(50% - 4px); max-width: none; background: var(--surface); box-shadow: var(--rest); }
+  .sub-end { width: 100%; justify-content: space-between; margin-left: 0; }
   .month-chip { width: 100%; background: var(--surface); box-shadow: var(--rest); } .month-chip :deep(.date) { flex: 1; width: auto; }
+  .filter-btn { display: none; }
   .order { flex: 1; background: var(--surface); box-shadow: var(--rest); } .order select { flex: 1; width: auto; min-width: 0; }
 }
 </style>

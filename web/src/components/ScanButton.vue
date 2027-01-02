@@ -29,7 +29,7 @@ onUnmounted(() => { off(); clearTimeout(timer); document.removeEventListener('po
 </script>
 <template>
   <div ref="el" class="scan" @pointerenter="enter" @pointerleave="leave">
-    <button class="btn" :aria-label="t('scan.open')" :aria-expanded="open" @click="press"><Icon name="qr" /><span class="long">{{ t('scan.open') }}</span></button>
+    <button class="btn icon-only" :title="t('scan.open')" :aria-label="t('scan.open')" :aria-expanded="open" @click="press"><Icon name="qr" /></button>
     <div v-if="open" class="pop">
       <p v-if="error" class="bad">{{ error }}</p>
       <div v-else-if="data" class="codes">
@@ -42,11 +42,13 @@ onUnmounted(() => { off(); clearTimeout(timer); document.removeEventListener('po
 </template>
 <style scoped>
 .scan { position: relative; margin-left: auto; }
+.icon-only { width: 36px; height: 36px; padding: 0; }
+[data-touch] .icon-only { width: 44px; height: 44px; }
 .pop { position: absolute; right: 0; top: calc(100% + 8px); z-index: 7; width: max-content; max-width: min(620px, calc(100vw - 24px)); max-height: calc(100dvh - 90px); overflow-y: auto; padding: 20px 22px 10px; border-radius: var(--r-l); background: var(--surface); box-shadow: var(--lift); text-align: center; }
 /* Bridges the gap below the button for the pointer. */
 .scan:has(.pop)::after { content: ''; position: absolute; inset: 100% 0 auto; height: 10px; }
 .codes { display: flex; flex-wrap: wrap; justify-content: center; gap: 24px 28px; }
 section { width: 250px; display: grid; gap: 6px; align-content: start; }
 .pop > .btn { margin-top: 6px; }
-@media (max-width: 760px) { .scan { position: static; } .scan .long { display: none; } .pop { right: 12px; top: calc(100% + 4px); } }
+@media (max-width: 760px) { .scan { position: static; } .pop { right: 12px; top: calc(100% + 4px); } }
 </style>
