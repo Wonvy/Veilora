@@ -191,7 +191,7 @@ async function createStage() {
     patchRow(cur.c, { stage: code })
   }
 }
-const canPick = (key: string) => !fixed.value && (key === 'source' || (key === 'owner' && may('customers.all')))
+const canPick = (key: string) => !fixed.value && (key === 'stage' || key === 'source' || (key === 'owner' && may('customers.all')))
 function cellClick(c: any, key: string, e: MouseEvent) {
   if (!canPick(key)) return
   e.stopPropagation()
@@ -240,11 +240,12 @@ function arrange(e: MouseEvent) {
         <thead :title="t('columns.hint')" @contextmenu.prevent="arrange"><tr><th v-if="choosing" class="tick"><input type="checkbox" :checked="whole" :aria-label="t('pick.page')" @change="togglePage" /></th><th :aria-sort="aria('name')"><button class="by" :class="{ on: by === 'name' }" @click="order('name')">{{ t('f.name') }}<i :class="{ down }" /></button></th><th v-for="x in columns" :key="x.key" :aria-sort="x.sort ? aria(x.sort) : undefined"><button v-if="x.sort" class="by" :class="{ on: by === x.sort }" @click="order(x.sort)">{{ t(x.name) }}<i :class="{ down }" /></button><template v-else>{{ t(x.name) }}</template></th></tr></thead>
         <tbody><tr v-for="c in data.items" :key="c.id" :class="{ chosen: choosing && picked.has(c.id) }" @click="enter(c)" @contextmenu.prevent="rightClick(c, $event)">
           <td v-if="choosing" class="tick"><input type="checkbox" :checked="picked.has(c.id)" :aria-label="c.name" @click.stop @change="toggle(c.id)" /></td>
-          <td><RouterLink :to="`/customers/${c.id}`" class="name" @click.capture.stop="follow(c, $event)"><Mark :text="c.name" :q="val('q')" :span="c.span" /></RouterLink> <span v-if="c.referral_count" class="small muted">{{ t('customers.introduced', { n: c.referral_count }) }}</span><br />
-            <span class="chips-row"><button v-if="!fixed" type="button" class="chip pick-chip" :class="[`c-${stageColor(c.stage)}`, { open: picking(c, 'stage') }]" :aria-label="t('f.stage')" @click.stop="openPop(c, 'stage', $event)">{{ stageName(c.stage) }}</button><Chips :stage="fixed ? c.stage : undefined" :tags="c.tag_ids" /></span>
+          <td><RouterLink :to="`/customers/${c.id}`" class="name" @click.capture.stop="follow(c, $event)"><Mark :text="c.name" :q="val('q')" :span="c.span" /></RouterLink> <span v-if="c.referral_count" class="small muted">{{ t('customers.introduced', { n: c.referral_count }) }}</span>
+            <div v-if="!has('stage') || c.tag_ids?.length" class="chips-row"><button v-if="!has('stage') && !fixed" type="button" class="chip pick-chip" :class="[`c-${stageColor(c.stage)}`, { open: picking(c, 'stage') }]" :aria-label="t('f.stage')" @click.stop="openPop(c, 'stage', $event)">{{ stageName(c.stage) }}</button><Chips :stage="!has('stage') && fixed ? c.stage : undefined" :tags="c.tag_ids" /></div>
             <div v-for="[k, v, s] in also(c)" :key="k" class="small muted">{{ t(k) }} <Mark :text="v" :q="val('q')" :span="s" /></div></td>
           <td v-for="x in columns" :key="x.key" :class="{ num: ['phone', 'wechat', 'wedding'].includes(x.key), 'num muted': x.key === 'created' || x.key === 'updated', long: x.key === 'notes', 'dating-cell': isDating(c, x.key), pick: canPick(x.key), open: picking(c, x.key) }" :title="x.key === 'notes' ? c.notes : undefined" @click="cellClick(c, x.key, $event)">
             <Mark v-if="x.key === 'phone'" :text="c.phone" :q="val('q')" />
+            <span v-else-if="x.key === 'stage'" :class="canPick('stage') ? 'pick-val' : ''"><span class="chip stage-cell" :class="`c-${stageColor(c.stage)}`">{{ stageName(c.stage) }}</span></span>
             <template v-else-if="DATES[x.key] && !fixed">
               <button type="button" class="day" :class="{ ghost: isDating(c, x.key) }" :title="t('customers.set_date', { field: t(x.name) })" @click.stop="startDate(c, x.key)">{{ cell(c, x.key) || '—' }}</button>
               <div v-if="isDating(c, x.key)" class="dating" :class="{ end: x.key === 'created' }" @click.stop @focusout="leave" @keydown.esc.capture="dating = null"><DateInput auto :model-value="dayOf(c, x.key)" :label="t(x.name)" :max="x.key === 'created' ? iso(new Date()) : undefined" :required="x.key === 'created'" @update:model-value="setDate(c, x.key, $event)" /></div>
@@ -306,6 +307,8 @@ td.long { max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
 .day::after, .pick-val::after { content: ''; display: inline-block; width: 14px; height: 14px; flex: none; background: var(--muted); opacity: 0; transition: opacity .15s, rotate .15s;
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 5l4 4 4-4'/%3E%3C/svg%3E") center / contain no-repeat; }
 .pick-val { display: inline-flex; align-items: center; gap: 4px; }
+.stage-cell { font-size: 13px; color: var(--ink); }
+.chips-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 2px; }
 @media (hover: hover) { .day:hover, .day:focus-visible { background: var(--hi); color: var(--ink); box-shadow: inset 0 0 0 1px var(--line); } .day:hover::after, .day:focus-visible::after, td.pick:hover .pick-val::after { opacity: 1; } }
 td.pick { cursor: pointer; }
 td.pick.open { background: var(--surface) !important; box-shadow: inset 0 0 0 1.5px var(--accent); border-radius: var(--r-s); }
@@ -313,7 +316,6 @@ td.pick.open .pick-val::after { opacity: 1; rotate: 180deg; }
 .dating { position: absolute; top: 50%; left: 6px; translate: 0 -50%; z-index: 3; width: 166px; }
 .dating.end { left: auto; right: 6px; }
 .dating :deep(.input) { background: var(--surface); box-shadow: var(--raise), 0 0 0 1.5px var(--accent); }
-.chips-row { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .pick-chip { border: 0; padding: 2px 6px; margin: -2px 2px -2px -6px; border-radius: var(--r-s); background: none; color: var(--muted); cursor: pointer; transition: background .15s, color .15s, box-shadow .15s; }
 .pick-chip::after { content: ''; width: 12px; height: 12px; flex: none; background: currentColor; opacity: 0; transition: opacity .15s, rotate .15s;
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 5l4 4 4-4'/%3E%3C/svg%3E") center / contain no-repeat; }
