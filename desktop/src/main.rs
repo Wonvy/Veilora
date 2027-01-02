@@ -107,11 +107,14 @@ fn run_server(app: &AppHandle) {
     if !s.hidden {
         open_window(app);
     }
-    let code = host.watch(|| {
-        if let Some(w) = app.get_webview_window("main") {
-            let _ = w.reload();
-        }
-    });
+    let code = host.watch(
+        || {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.reload();
+            }
+        },
+        || app.exit(0),
+    );
     give_up(app, &code);
 }
 

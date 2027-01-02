@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch, watchEffect } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { post, get } from '../api'
-import AlsoFound from '../components/AlsoFound.vue'
+import { api, post, get } from '../api'
+import ContextMenu, { type Action } from '../components/ContextMenu.vue'
 import Copy from '../components/Copy.vue'
 import DateInput from '../components/DateInput.vue'
 import FittingForm from '../components/FittingForm.vue'
@@ -19,7 +19,7 @@ import { date, dayLabel, monthLabel, t, weekday } from '../i18n'
 import type { Origin } from '../origins'
 import { formatPhone } from '../search'
 import { setPageStatus } from '../status'
-import { app, may, sourceName, useAction, useLoad } from '../store'
+import { app, ask, may, sourceName, useAction, useLoad } from '../store'
 const route = useRoute(), router = useRouter()
 /** Searching goes through every month. */
 const q = computed(() => String(route.query.q ?? '').trim())
@@ -89,7 +89,7 @@ function onKey(e: KeyboardEvent) {
   if (e.code !== 'Space' && e.key !== ' ') return
   const tEl = e.target as HTMLElement | null
   if (tEl && (['INPUT', 'TEXTAREA', 'SELECT'].includes(tEl.tagName) || tEl.isContentEditable)) return
-  if (form.open || turning.value || stats.value || old.found || cell.value || menuPop.value || document.querySelector('dialog[open]')) return
+  if (form.open || turning.value || stats.value || old.found || cell.value || menuPop.value || context.value || document.querySelector('dialog[open]')) return
   const fid = hoveredId.value || Number((document.activeElement as Element | null)?.closest('tr[data-fid]')?.getAttribute('data-fid') || 0)
   const row = fid ? items.value.find((x) => x.id === fid) : null
   if (!row) return
@@ -224,6 +224,22 @@ watchEffect(() => {
 })
 const rowTip = (dDate: string, f: Fitting) =>
   `${+dDate.slice(5, 7)}.${+dDate.slice(8)}${f.time ? ` ${timeLabel(f.time)}` : ''} ${f.name || f.note}${f.stylist ? ` · ${f.stylist}` : ''} · ${t(`fit.r_${f.result}`)} — ${t('status.row_fitting')}`
+const context = ref<{ key: number; x: number; y: number; name: string; groups: Action[][] } | null>(null)
+let menuSeq = 0
+async function removeFitting(f: Fitting) {
+  if (await ask(t('fit.delete_ask', { name: f.name || f.note }), t('delete'), true) && (await run(() => api('DELETE', `/api/fittings/${f.id}`)))) reload()
+}
+function rightClick(f: Fitting, day: string, e: MouseEvent) {
+  closePop()
+  const at = (e.target as Element).getBoundingClientRect(), [x, y] = e.clientX || e.clientY ? [e.clientX, e.clientY] : [at.left, at.bottom + 4]
+  const groups: Action[][] = [
+    [...(may('fittings.edit') ? [{ label: t('edit'), run: () => open(f) }] : []), { label: t('fit.open_one'), run: () => router.push(`/fittings/${f.id}`) }],
+    [...(may('fittings.edit') ? [{ label: t('fit.add'), run: () => open(undefined, day) }] : [])],
+    [...(f.phone && !f.phone_masked ? [{ label: t('customer.copy_phone'), run: () => copy(f.phone) }] : [])],
+    [...(may('fittings.delete') ? [{ label: t('delete'), run: () => removeFitting(f), danger: true }] : [])],
+  ]
+  context.value = { key: ++menuSeq, x, y, name: f.name || f.note, groups }
+}
 onMounted(() => addEventListener('keydown', onKey))
 onUnmounted(() => { removeEventListener('keydown', onKey); closePop(); setPageStatus('') })
 const old = reactive({ file: null as File | null, found: null as { create: number; skip: number; unknown: string[] } | null })
@@ -304,7 +320,7 @@ const bring = async () => { if (await run(() => post('/api/fittings/import?go=1'
           </div>
         </div>
         <div v-if="days.length" class="table-wrap wideonly"><table class="sheet"><thead v-on="headDrag" @click.capture="headClick" @contextmenu.prevent="arrangeCols"><tr><th :data-tip="t('columns.hint')">{{ t('f.date') }}</th><th :data-tip="t('columns.hint')">{{ t('fit.name') }}</th><th v-for="col in fitColumns" :key="col.key" :data-col="col.key" class="col-drag" :class="{ 'col-dragging': draggingCol === col.key }" :data-tip="t('columns.drag_hint')">{{ t(col.name) }}</th><th :data-tip="t('columns.hint')"></th></tr></thead>
-          <tbody v-for="d in days" :key="d.date"><tr v-for="(f, i) in d.items" :key="f.id" :data-fid="f.id" :data-tip="rowTip(d.date, f)" :class="[rowTint(f), { peeking: peeking?.id === f.id }]" @pointerenter="hoveredId = f.id" @pointerleave="hoveredId === f.id && (hoveredId = 0)">
+          <tbody v-for="d in days" :key="d.date"><tr v-for="(f, i) in d.items" :key="f.id" :data-fid="f.id" :data-tip="rowTip(d.date, f)" :class="[rowTint(f), { peeking: peeking?.id === f.id }]" @pointerenter="hoveredId = f.id" @pointerleave="hoveredId === f.id && (hoveredId = 0)" @contextmenu.prevent="rightClick(f, d.date, $event)">
             <td v-if="!i" :rowspan="d.items.length" class="date" :class="{ now: d.date === data!.today }"><div class="date-cell"><b class="num">{{ +d.date.slice(5, 7) }}.{{ +d.date.slice(8) }}</b><span class="small muted">{{ q ? d.date.slice(0, 4) : weekday(d.date) }}</span><button v-if="may('fittings.edit')" type="button" class="btn bare day-add" :title="t('fit.add')" :aria-label="`${t('fit.add')} ${dayLabel(d.date)}`" @click="open(undefined, d.date)"><Icon name="plus" /></button></div></td>
             <td class="name-col" :class="{ cell: editing(f, 'name') }" @click="edit(f, 'name')">
               <span :class="{ ghost: editing(f, 'name') }"><span :class="['cname', `f-${f.result}`]">{{ f.name || '\u00a0' }}</span><span v-if="origin(f)" class="small muted src" :title="t('origin.from', { from: origin(f) })">{{ origin(f) }}</span></span>
@@ -328,9 +344,10 @@ const bring = async () => { if (await run(() => post('/api/fittings/import?go=1'
             </template>
             <td class="act-col"><RouterLink class="btn bare open-link" :to="`/fittings/${f.id}`">{{ t('fit.open_one') }}</RouterLink></td></tr></tbody></table></div>
         <div class="phoneonly stack"><section v-for="d in days" :key="d.date" class="m-day"><header><h2>{{ dayLabel(d.date) }}</h2><button v-if="may('fittings.edit')" class="btn bare" :aria-label="t('fit.add')" @click="open(undefined, d.date)"><Icon name="plus" /></button></header>
-          <ul class="list"><li v-for="f in d.items" :key="f.id"><RouterLink class="item" :to="`/fittings/${f.id}`"><span class="num clock">{{ timeLabel(f.time) || '–' }}</span><span class="grow"><b :class="`f-${f.result}`">{{ f.name || f.note }}</b><br /><span class="small muted">{{ [f.stylist, origin(f), f.name ? f.note : '', f.result === 'booked' ? '' : short(f.result)].filter(Boolean).join(' · ') }}</span></span></RouterLink></li></ul></section></div>
+          <ul class="list"><li v-for="f in d.items" :key="f.id" @contextmenu.prevent="rightClick(f, d.date, $event)"><RouterLink class="item" :to="`/fittings/${f.id}`"><span class="num clock">{{ timeLabel(f.time) || '–' }}</span><span class="grow"><b :class="`f-${f.result}`">{{ f.name || f.note }}</b><br /><span class="small muted">{{ [f.stylist, origin(f), f.name ? f.note : '', f.result === 'booked' ? '' : short(f.result)].filter(Boolean).join(' · ') }}</span></span></RouterLink></li></ul></section></div>
         <p v-if="data && !days.length" class="empty">{{ t(q || person || result ? 'fit.none_found' : 'fit.none') }}</p>
       </section>
+      <ContextMenu v-if="context" v-bind="context" @close="context = null" />
       <div ref="colMenu" class="columns" popover role="group" :aria-label="t('columns.title')"><p class="col-tip">{{ t('columns.menu_tip') }}</p><label v-for="x in fitOffered" :key="x.key" class="check"><input type="checkbox" :checked="fitHas(x.key)" @change="toggleFitCol(x.key)" />{{ t(x.name) }}</label>
         <button class="btn bare" :disabled="fitIsUsual" @click="usualFitCols">{{ t('columns.usual') }}</button></div>
       <div v-if="menuPop" ref="pop" class="pop picker" :class="{ time: menuPop.key === 'time' }" popover="manual" role="dialog" :aria-label="t(menuPop.key === 'channel' ? 'fit.channel' : menuPop.key === 'time' ? 'fit.time' : `f.${menuPop.key}`)" @keydown="movePop">
@@ -353,7 +370,6 @@ const bring = async () => { if (await run(() => post('/api/fittings/import?go=1'
         </template>
       </div>
     </template>
-    <AlsoFound v-if="q && may('customers.view')" kind="customer" :q="q" @add="open(undefined, undefined, $event)" />
     <FittingForm v-if="form.open" :fitting="form.fitting" :date="form.date" :from="form.from" @close="form.open = false" @saved="saved" />
     <TurnsForm v-if="turning && data" :turns="data.turns" :people="data.people" :order="data.order" :today="data.today" @close="turning = false" @saved="turning = false; load()" />
     <Modal v-if="peeking" :title="peeking.name || dayLabel(peeking.date)" @close="peeking = null">

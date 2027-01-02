@@ -72,6 +72,7 @@ pub fn run(data: &Path, port: u16, shell: bool) -> ! {
                 let m: Value = serde_json::from_str(&line).unwrap_or_default();
                 match m["type"].as_str() {
                     Some("rejected") => a.updates.rejected(m["code"].as_str().unwrap_or("update_failed")),
+                    Some("installer_opened") => a.updates.installer_opened(),
                     Some("stop") => break,
                     _ => {}
                 }

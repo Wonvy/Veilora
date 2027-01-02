@@ -80,30 +80,26 @@ const KEYS = [
 </script>
 <template>
   <footer class="status">
-    <div class="s-left">
-      <img src="/icon.svg" alt="" />
-      <button v-if="isOwner()" class="version" :disabled="busy" :data-tip="t('update.check')" @click="check">Veilora <span class="num">v{{ app.version }}</span></button>
-      <template v-else><span>Veilora</span><span class="num">v{{ app.version }}</span></template>
+    <div class="s-msg" :class="{ live: isHovering }" aria-live="polite">
+      <i class="s-dot" aria-hidden="true" />
+      <span class="s-text">{{ shownText }}</span>
+    </div>
+    <div class="s-tools">
       <template v-if="update.data?.found">
-        <button v-if="update.data.state !== 'idle'" class="upd" @click="update.open = true">{{ update.data.state === 'downloading' ? t('update.downloading', { n: update.data.progress }) : t('update.busy') }}</button>
+        <button v-if="update.data.state !== 'idle'" class="upd" @click="update.open = true">{{ update.data.state === 'downloading' ? t('update.downloading', { n: update.data.progress }) : update.data.state === 'ready' ? t('update.ready_short') : t('update.busy') }}</button>
         <button v-else-if="app.update" class="upd new" @click="update.open = true">{{ t('update.found', { version: app.update }) }}</button>
       </template>
-    </div>
-    <div class="s-right">
-      <div class="s-msg" :class="{ live: isHovering }" aria-live="polite">
-        <i class="s-dot" aria-hidden="true" />
-        <span class="s-text">{{ shownText }}</span>
-      </div>
-      <div class="s-tools">
-        <button type="button" class="s-act" :data-tip="t('status.shortcuts_tip')" @click="shortcuts = true">
-          <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.5" y="3.5" width="13" height="9" rx="1.8" /><path d="M4.2 6.5h.8M7.1 6.5h.8M10 6.5h.8M4.5 9.5h7" /></svg>
-          <span>{{ t('status.shortcuts') }}</span>
-        </button>
-        <RouterLink to="/help" class="s-act" :data-tip="t('status.help_tip')">
-          <Icon name="help" />
-          <span>{{ t('nav.help') }}</span>
-        </RouterLink>
-      </div>
+      <button type="button" class="s-act" :data-tip="t('status.shortcuts_tip')" @click="shortcuts = true">
+        <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.5" y="3.5" width="13" height="9" rx="1.8" /><path d="M4.2 6.5h.8M7.1 6.5h.8M10 6.5h.8M4.5 9.5h7" /></svg>
+        <span>{{ t('status.shortcuts') }}</span>
+      </button>
+      <RouterLink to="/help" class="s-act" :data-tip="t('status.help_tip')">
+        <Icon name="help" />
+        <span>{{ t('nav.help') }}</span>
+      </RouterLink>
+      <span class="s-sep" aria-hidden="true" />
+      <button v-if="isOwner()" class="version" :disabled="busy" :data-tip="t('update.check')" @click="check"><img src="/icon.svg" alt="" /><span class="num">v{{ app.version }}</span></button>
+      <span v-else class="version static"><img src="/icon.svg" alt="" /><span class="num">v{{ app.version }}</span></span>
     </div>
   </footer>
   <Modal v-if="shortcuts" slim :title="t('status.shortcuts_title')" @close="shortcuts = false">
@@ -120,25 +116,24 @@ const KEYS = [
   </Modal>
 </template>
 <style scoped>
-.status { grid-column: 1 / -1; position: sticky; bottom: 0; z-index: 6; height: var(--status); display: flex; align-items: stretch; border-top: 1px solid var(--line); background: var(--bg); color: var(--muted); font-size: 12px; white-space: nowrap; }
-.s-left { flex: none; width: var(--menu); display: flex; align-items: center; gap: 7px; padding: 0 14px 0 18px; border-right: 1px solid var(--line); overflow: hidden; }
-.s-left img { width: 15px; height: 15px; flex: none; display: block; }
-.s-right { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 0 24px 0 28px; }
+.status { position: sticky; bottom: 0; z-index: 6; flex: none; height: var(--status); display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 0 28px; border-top: 1px solid var(--line); background: var(--bg); color: var(--muted); font-size: 12px; white-space: nowrap; }
 .s-msg { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; }
 .s-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: color-mix(in oklab, var(--muted) 45%, transparent); transition: background .15s; }
 .s-msg.live .s-dot { background: var(--accent); }
 .s-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); transition: color .12s; }
 .s-msg.live .s-text { color: var(--ink); }
-.s-tools { flex: none; display: flex; align-items: center; gap: 2px; }
+.s-tools { flex: none; display: flex; align-items: center; gap: 4px; }
+.s-sep { width: 1px; height: 12px; margin: 0 4px; background: var(--line); }
 .s-act { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; border: 0; border-radius: var(--r-s); background: none; color: var(--muted); font-size: 12px; text-decoration: none; transition: background .15s, color .15s; }
 .s-act svg { width: 13px; height: 13px; flex: none; }
 .s-act:hover { background: var(--sunken); color: var(--ink); text-decoration: none; }
-.upd { display: inline-flex; align-items: center; gap: 6px; height: 22px; margin-left: auto; padding: 0 8px; border: 0; border-radius: var(--r-s); background: var(--hi); box-shadow: var(--rest); color: var(--ink); transition: box-shadow .18s, color .18s; }
+.upd { display: inline-flex; align-items: center; gap: 6px; height: 22px; margin-right: 4px; padding: 0 8px; border: 0; border-radius: var(--r-s); background: var(--hi); box-shadow: var(--rest); color: var(--ink); transition: box-shadow .18s, color .18s; }
 .upd:hover { color: var(--accent); box-shadow: var(--raise); }
 .upd:active { box-shadow: none; }
-.version { display: inline-flex; align-items: center; gap: 6px; height: 22px; margin-left: -6px; padding: 0 6px; border: 0; border-radius: var(--r-s); background: none; color: inherit; transition: background .15s, color .15s; }
-.version:hover { background: var(--sunken); color: var(--ink); }
-.version:disabled { opacity: .5; }
+.version { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 6px; border: 0; border-radius: var(--r-s); background: none; color: inherit; transition: background .15s, color .15s; }
+.version img { width: 14px; height: 14px; flex: none; display: block; }
+button.version:hover { background: var(--sunken); color: var(--ink); }
+button.version:disabled { opacity: .5; }
 .new::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: hsl(350 60% 50%); }
 .klist { display: grid; gap: 10px; }
 .klist li { display: flex; align-items: center; justify-content: space-between; gap: 16px; font-size: 13.5px; }
@@ -146,6 +141,5 @@ const KEYS = [
 .klist span { color: var(--muted); text-align: right; }
 [data-touch] .status { font-size: 13.5px; padding-bottom: env(safe-area-inset-bottom); }
 [data-touch] .upd, [data-touch] .version, [data-touch] .s-act { height: 32px; padding: 0 10px; }
-@media (min-width: 761px) and (max-width: 1100px) { [data-touch] .s-left { width: auto; } }
 @media (max-width: 760px) { .status { display: none; } }
 </style>

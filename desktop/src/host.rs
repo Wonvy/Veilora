@@ -69,6 +69,7 @@ enum Event {
     Ready,
     Failed(String),
     Install(PathBuf),
+    RunInstaller(PathBuf),
     Exit,
 }
 pub struct Host {
@@ -125,7 +126,7 @@ impl Host {
                     self.handle.stop();
                     return Err("no answer".into());
                 }
-                Event::Install(_) => {}
+                Event::Install(_) | Event::RunInstaller(_) => {}
             }
         }
         self.handle.stop();
@@ -142,6 +143,7 @@ impl Host {
                     Some("ready") => Event::Ready,
                     Some("failed") => Event::Failed(text("code")),
                     Some("install") => Event::Install(text("file").into()),
+                    Some("run_installer") => Event::RunInstaller(text("file").into()),
                     _ => continue,
                 };
                 let _ = sender.send((run, event));
@@ -178,9 +180,9 @@ impl Host {
         get("/").is_some() && get("/api/boot").and_then(|b| serde_json::from_str::<Value>(&b).ok()).is_some_and(|b| b["version"] == version)
     }
 
-    /// Watches over the running server. Calls `restarted` when pages should be loaded again;
-    /// returns only if the server cannot be kept running, or on quitting.
-    pub fn watch(&mut self, restarted: impl Fn()) -> String {
+    /// Watches over the running server. Calls `restarted` when pages should be loaded again,
+    /// and `exit_app` when an external Windows installer takes over to replace this binary.
+    pub fn watch(&mut self, restarted: impl Fn(), exit_app: impl Fn()) -> String {
         while let Ok((run, event)) = self.events.recv() {
             if self.handle.quitting() {
                 break;
@@ -189,6 +191,7 @@ impl Host {
                 _ if run != self.run => continue,
                 Event::Exit => self.recover(),
                 Event::Install(file) => self.install(&file),
+                Event::RunInstaller(file) => self.run_installer(&file, &exit_app),
                 _ => continue,
             };
             match done {
@@ -209,6 +212,46 @@ impl Host {
         }
         std::thread::sleep(Duration::from_millis(1500));
         self.start().map(|_| true)
+    }
+
+    fn run_installer(&mut self, file: &Path, exit_app: &impl Fn()) -> Result<bool, String> {
+        let dir = self.versions.dir();
+        let name = file.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        let valid_ext = if cfg!(windows) { name.ends_with(".exe") } else if cfg!(target_os = "macos") { name.ends_with(".dmg") } else { false };
+        if file.parent() != Some(dir.as_path()) || !file.is_file() || !name.starts_with("Veilora-") || !valid_ext {
+            log(&self.home, &format!("refused installer path: {}", file.display()));
+            self.handle.tell(json!({ "type": "rejected", "code": "update_untrusted" }));
+            return Ok(false);
+        }
+        log(&self.home, &format!("launch installer {}", file.display()));
+        #[cfg(windows)]
+        let launched = Command::new(file).spawn();
+        #[cfg(target_os = "macos")]
+        let launched = Command::new("open").arg(file).spawn();
+        #[cfg(not(any(windows, target_os = "macos")))]
+        let launched: std::io::Result<Child> = Err(std::io::Error::other("unsupported"));
+        match launched {
+            Ok(_) => {
+                #[cfg(windows)]
+                {
+                    // Stop the server and exit so NSIS can upgrade in-place and automatically relaunch Veilora.
+                    self.handle.quit();
+                    exit_app();
+                    return Err("quit".into());
+                }
+                #[cfg(not(windows))]
+                {
+                    let _ = exit_app;
+                    self.handle.tell(json!({ "type": "installer_opened" }));
+                    Ok(false)
+                }
+            }
+            Err(e) => {
+                log(&self.home, &format!("launch installer failed: {e}"));
+                self.handle.tell(json!({ "type": "rejected", "code": "update_failed" }));
+                Ok(false)
+            }
+        }
     }
 
     fn install(&mut self, file: &Path) -> Result<bool, String> {

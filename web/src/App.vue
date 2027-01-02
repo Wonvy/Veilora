@@ -39,7 +39,22 @@ const active = (p: string) => (p === '/' ? route.path === '/' : route.path.start
 const place = computed(() => (route.path.startsWith('/settings') ? '/settings' : route.path))
 const LISTS = ['/customers', '/fittings', '/orders', '/products']
 const showSearch = computed(() => route.path === '/' || LISTS.includes(route.path))
-const hint = computed(() => t(route.path === '/orders' ? 'search.orders' : route.path === '/products' ? 'search.products' : route.path === '/fittings' ? 'fit.find' : 'search.hint'))
+const showAddCustomer = computed(() => may('customers.edit') && !['/fittings', '/orders', '/products'].some((p) => route.path === p || route.path.startsWith(`${p}/`)))
+const scopeMeta = {
+  fittings: { path: '/fittings', label: 'nav.fittings', hint: 'fit.find' },
+  orders: { path: '/orders', label: 'nav.orders', hint: 'search.orders' },
+  products: { path: '/products', label: 'nav.products', hint: 'search.products' },
+  customers: { path: '/customers', label: 'nav.people', hint: 'search.hint' },
+} as const
+const searchScope = computed<keyof typeof scopeMeta>(() => {
+  if (route.path.startsWith('/fittings')) return 'fittings'
+  if (route.path.startsWith('/orders')) return 'orders'
+  if (route.path.startsWith('/products')) return 'products'
+  if (!may('customers.view') && may('fittings.view')) return 'fittings'
+  return 'customers'
+})
+const searchTarget = computed(() => scopeMeta[searchScope.value])
+const hint = computed(() => t(searchTarget.value.hint))
 
 // New staff are shown around once, on the home page because everything it points at is there.
 const guiding = computed(() => !!app.user && !app.fresh && !app.toured && route.path === '/' && !adding.value && !ordering.value)
@@ -57,15 +72,17 @@ const drag = (e: PointerEvent) => { if ((e.currentTarget as Element).hasPointerC
 
 const q = ref('')
 let timer = 0, typing = false
+watch(() => route.path, () => { clearTimeout(timer); typing = false })
 watch(() => route.fullPath, () => { if (LISTS.includes(route.path)) q.value = String(route.query.q ?? ''); else if (!typing) q.value = '' }, { immediate: true })
 
 function search() {
   typing = true
   clearTimeout(timer)
+  const target = searchTarget.value.path
   timer = window.setTimeout(() => {
     typing = false
-    if (LISTS.includes(route.path)) router.replace({ query: { ...route.query, q: q.value || undefined, page: undefined } })
-    else if (q.value) router.push({ path: '/customers', query: { q: q.value } })
+    if (route.path === target) router.replace({ query: { ...route.query, q: q.value || undefined, page: undefined } })
+    else if (q.value) router.push({ path: target, query: { q: q.value } })
   }, 220)
 }
 </script>
@@ -87,16 +104,16 @@ function search() {
     <div class="main">
       <header class="top" :class="{ plain: !showSearch }">
         <RouterLink to="/" class="mini"><img v-if="app.branding.logo" :src="logoUrl()" :alt="app.branding.name" /><template v-else-if="named">{{ app.branding.name }}</template></RouterLink>
-        <label v-if="may('customers.view') || LISTS.includes(route.path)" class="search" data-tour="search" :data-tip="hint"><Icon name="search" /><input v-model="q" type="search" :placeholder="hint" :aria-label="hint" autocomplete="off" @input="search" /></label>
+        <label v-if="may('customers.view') || may('fittings.view') || LISTS.includes(route.path)" class="search" data-tour="search" :data-tip="`${t(searchTarget.label)}：${hint}`"><Icon name="search" /><span class="scope-tag">{{ t(searchTarget.label) }}</span><input v-model="q" type="search" :placeholder="hint" :aria-label="`${t(searchTarget.label)} ${hint}`" autocomplete="off" @input="search" /></label>
         <span v-else class="grow" />
         <ScanButton data-tour="scan" />
-        <button v-if="may('customers.edit')" class="btn" data-tour="add" :data-tip="t('status.tip_add')" @click="adding = true"><Icon name="plus" /><span class="long">{{ t('customer.add') }}</span></button>
+        <button v-if="showAddCustomer" class="btn" data-tour="add" :data-tip="t('status.tip_add')" @click="adding = true"><Icon name="plus" /><span class="long">{{ t('customer.add') }}</span></button>
         <div class="themes" role="group" :aria-label="t('set.theme')"><button v-for="[x, icon] in THEMES" :key="x" type="button" :class="{ on: theme === x }" :aria-pressed="theme === x" :aria-label="t(`theme.${x}`)" :title="t(`theme.${x}`)" @click="setTheme(x)"><Icon :name="icon" /></button></div>
       </header>
       <main><RouterView :key="place" /></main>
+      <StatusBar />
     </div>
     <nav class="tabs"><RouterLink v-for="[p, i, icon] in nav.filter(([p]) => !['/help', '/graph', '/board', '/commissions', '/partners'].includes(p))" :key="p" :to="p" :data-tour="p === '/settings' ? 'help' : i" :class="{ on: active(p) }"><Icon :name="icon ?? i" /><span>{{ t(p === '/settings' ? 'nav.more' : `nav.${i}`) }}</span></RouterLink></nav>
-    <StatusBar />
     <UpdateDialog v-if="update.open && update.data?.found" />
     <Tour v-if="guiding" @done="toured" />
     <OrderForm v-if="ordering" :preset="ordering" @close="ordering = null" @saved="(id: number) => { ordering = null; router.push(`/orders/${id}`) }" />
@@ -110,9 +127,11 @@ function search() {
 </template>
 <style scoped>
 .boot { min-height: 100dvh; display: grid; place-content: center; justify-items: center; gap: 14px; padding: 20px; }
-.shell { --status: 32px; --top-h: calc(58px + var(--cap)); --rest-of-menu: 590px; display: grid; grid-template: 1fr auto / var(--menu) minmax(0, 1fr); min-height: 100dvh; }
+.shell { --status: 32px; --top-h: calc(58px + var(--cap)); --rest-of-menu: 590px; display: grid; grid-template-columns: var(--menu) minmax(0, 1fr); min-height: 100dvh; }
 [data-touch] .shell { --status: calc(46px + env(safe-area-inset-bottom)); --top-h: calc(68px + var(--cap)); --rest-of-menu: 762px; }
-aside { position: sticky; top: 0; height: calc(100dvh - var(--status)); padding: 0; }
+aside { position: sticky; top: 0; height: 100dvh; padding: 0; }
+.main { display: flex; flex-direction: column; min-height: 100dvh; min-width: 0; }
+.main > main { flex: 1 0 auto; }
 .rail { height: 100%; padding: 16px 12px 10px; display: flex; flex-direction: column; gap: 14px; overflow: hidden; border-right: 1px solid var(--line); background: var(--bg); --hi: var(--sunken); }
 /* As wide as the menu, yet never so tall that the menu itself has no room. */
 .brand { flex: none; display: block; color: var(--ink); }
@@ -149,6 +168,7 @@ aside nav a.held { position: relative; z-index: 1; border-color: var(--line); ba
 [data-framed] .themes button, [data-framed][data-touch] .themes button { width: 32px; height: 26px; }
 .top { position: sticky; top: 0; z-index: 5; display: flex; gap: 12px; align-items: center; min-height: var(--top-h); padding: calc(12px + var(--cap)) 28px 10px; background: var(--bg); justify-content: space-between; }
 .search { flex: 1; min-width: 0; max-width: 460px; display: flex; align-items: center; gap: 8px; padding: 0 11px; border-radius: var(--r); background: var(--surface); box-shadow: var(--rest); color: var(--muted); transition: background .18s, box-shadow .18s; }
+.scope-tag { flex: none; display: inline-flex; align-items: center; height: 20px; padding: 0 6px; border-radius: var(--r-s); background: var(--sunken); color: var(--muted); font-size: 11.5px; font-weight: 500; }
 .search:focus-within { background: var(--hi); box-shadow: var(--rest), 0 0 0 1px var(--accent); }
 .search input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; min-height: 36px; color: var(--ink); }
 .edge { position: absolute; inset: 0 -5px 0 auto; width: 10px; z-index: 6; cursor: col-resize; touch-action: none; outline: 0; }

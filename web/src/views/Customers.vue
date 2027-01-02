@@ -2,7 +2,6 @@
 import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch, watchEffect } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api, get, post } from '../api'
-import AlsoFound from '../components/AlsoFound.vue'
 import AppointmentForm from '../components/AppointmentForm.vue'
 import Chips from '../components/Chips.vue'
 import ContextMenu, { type Action } from '../components/ContextMenu.vue'
@@ -17,7 +16,6 @@ import { columns, customerColumns, isUsual, offered, toggleColumn, usualColumns 
 import { copy } from '../copy'
 import { iso } from '../days'
 import { date, dateTime, periodLabel, t } from '../i18n'
-import type { Origin } from '../origins'
 import { formatPhone, matchAt } from '../search'
 import { setPageStatus } from '../status'
 import { activeStages, app, ask, boot, COLORS, may, MOST, picked, sourceName, stageColor, stageName, toast, useAction, useLoad } from '../store'
@@ -30,7 +28,6 @@ const exportUrl = computed(() => {
   return `/api/customers/export${p.size ? `?${p}` : ''}`
 })
 const set = (k: string, v: string) => router.replace({ query: { ...route.query, [k]: v || undefined, ...(k !== 'page' && { page: undefined }) } })
-const taking = ref<Origin | null>(null)
 const val = (k: string) => String(route.query[k] ?? '')
 /** Matches in fields the list does not normally show, so it is clear why a client was found. */
 const also = (c: any) => [['f.partner_name', c.partner_name, c.partner_span], ['f.wechat', c.wechat]].filter(([, v, span]) => v && val('q') && (span || matchAt(v, val('q')))) as [string, string, [number, number]?][]
@@ -125,7 +122,7 @@ function onKey(e: KeyboardEvent) {
   if (e.code !== 'Space' && e.key !== ' ') return
   const tEl = e.target as HTMLElement | null
   if (tEl && (['INPUT', 'TEXTAREA', 'SELECT'].includes(tEl.tagName) || tEl.isContentEditable)) return
-  if (editing.value || visiting.value || merging.value || taking.value || menuPop.value || dating.value || context.value || document.querySelector('dialog[open]')) return
+  if (editing.value || visiting.value || merging.value || menuPop.value || dating.value || context.value || document.querySelector('dialog[open]')) return
   const cid = hoveredId.value || Number((document.activeElement as Element | null)?.closest('tr[data-cid]')?.getAttribute('data-cid') || 0)
   const row = cid ? data.value?.items?.find((x: any) => x.id === cid) : null
   if (!row) return
@@ -146,6 +143,7 @@ let dismissed = false
 const enter = (c: any) => { if (dismissed) return; if (choosing.value) toggle(c.id); else if (val('deleted') || !may('customers.edit')) visit(c); else edit(c) }
 /** The name is still a link, so that Ctrl or the middle button opens the client's page in a new tab. */
 const follow = (c: any, e: MouseEvent) => { if (!choosing.value && (e.ctrlKey || e.metaKey || e.shiftKey)) return; e.preventDefault(); enter(c) }
+const addCustomer = inject<() => void>('add')!
 const newOrder = inject<(p?: any) => void>('order')!
 const gone = (c: any) => { picked.delete(c.id); if (page.value.length === 1 && data.value.page > 1) set('page', String(data.value.page - 1)); else load() }
 async function remove(c: any) { if (await ask(t('customer.delete_ask', { name: c.name }), t('delete'), true) && (await run(() => api('DELETE', `/api/customers/${c.id}`), t('customer.deleted_done')))) gone(c) }
@@ -157,7 +155,7 @@ function actions(c: any): Action[][] {
   if (val('deleted')) return [[show, { label: t('restore'), run: () => restore(c) }]]
   return [
     [...(may('customers.edit') ? [{ label: t('edit'), run: () => edit(c) }] : []), show],
-    [...(may('orders.edit') ? [{ label: t('order.add'), run: () => newOrder({ customer: c }) }] : []), ...(may('customers.edit') ? [{ label: t('appt.add'), run: () => (visiting.value = c.id) }] : []), { label: t('nav.graph'), run: () => router.push(`/graph?focus=${c.id}`) }],
+    [...(may('customers.edit') ? [{ label: t('customer.add'), run: () => addCustomer() }] : []), ...(may('orders.edit') ? [{ label: t('order.add'), run: () => newOrder({ customer: c }) }] : []), ...(may('customers.edit') ? [{ label: t('appt.add'), run: () => (visiting.value = c.id) }] : []), { label: t('nav.graph'), run: () => router.push(`/graph?focus=${c.id}`) }],
     [...(c.phone && !c.phone_masked ? [{ label: t('customer.copy_phone'), run: () => copy(c.phone) }] : []), ...(c.wechat ? [{ label: t('customer.copy_wechat'), run: () => copy(c.wechat) }] : [])],
     [...(choosing.value ? [] : [{ label: t('pick.start'), run: () => { many.value = true; add([c.id]) } }]), { label: t('print.do'), run: () => router.push(`/print?ids=${c.id}`) }],
     [...(may('customers.merge') ? [{ label: t('merge.do'), run: () => (merging.value = c.id) }] : []), ...(may('customers.delete') ? [{ label: t('delete'), run: () => remove(c), danger: true }] : [])],
@@ -453,8 +451,6 @@ function arrange(e: MouseEvent) {
         <button v-for="x in staffFor(p, menuPop.c)" :key="x.id" type="button" class="opt staff-opt" :class="{ on: menuPop.c.partner_id === p.id && menuPop.c.partner_staff_id === x.id }" @click="pickPartner(partnerSub.sourceId, p.id, x.id)">{{ x.name }}</button>
       </div>
     </div>
-    <AlsoFound v-if="val('q') && !val('deleted') && may('fittings.view')" kind="fitting" :q="val('q')" @add="taking = $event" />
-    <CustomerForm v-if="taking" :from="taking" @close="taking = null" @saved="(id: number) => { taking = null; router.push(`/customers/${id}`) }" />
     <div v-if="choosing" class="picks" role="region" :aria-label="t('pick.start')"><b class="num">{{ t('pick.n', { n: picked.size }) }}</b>
       <button class="btn bare" :disabled="!page.length" @click="togglePage">{{ t(whole ? 'pick.page_off' : 'pick.page') }}</button>
       <button v-if="pages > 1" class="btn bare" :disabled="busy" @click="all">{{ t('pick.all', { n: data!.total }) }}</button>

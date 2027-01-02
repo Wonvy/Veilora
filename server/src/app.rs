@@ -448,6 +448,12 @@ pub static ROUTES: &[Route] = &[
         s.audit(Some(r.me()?.id), "update.install", &a.updates.found().unwrap_or_default())?;
         Ok(a.updates.info(&s)?.into())
     }),
+    route("POST", "/api/update/installer", OWNER, |a, r| {
+        a.updates.download_installer()?;
+        let s = a.db();
+        s.audit(Some(r.me()?.id), "update.install", &a.updates.found().unwrap_or_default())?;
+        Ok(a.updates.info(&s)?.into())
+    }),
     route("GET", "/api/audit", OWNER, |a, _| {
         Ok(json!(a.db().all("SELECT a.id,a.action,a.target,a.created_at,u.name AS user_name FROM audit a LEFT JOIN users u ON u.id=a.user_id ORDER BY a.id DESC LIMIT 200", p![])?).into())
     }),
