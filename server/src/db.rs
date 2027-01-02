@@ -9,8 +9,8 @@ use crate::util::*;
 pub use rusqlite::types::Value as Sql;
 
 /// Append new steps at the end; never change one that has been released.
-const MIGRATIONS: [&str; 8] = [include_str!("../data/schema-1.sql"), include_str!("../data/schema-2.sql"), include_str!("../data/schema-3.sql"), include_str!("../data/schema-4.sql"),
-    include_str!("../data/schema-5.sql"), include_str!("../data/schema-6.sql"), include_str!("../data/schema-7.sql"), include_str!("../data/schema-8.sql")];
+const MIGRATIONS: [&str; 9] = [include_str!("../data/schema-1.sql"), include_str!("../data/schema-2.sql"), include_str!("../data/schema-3.sql"), include_str!("../data/schema-4.sql"),
+    include_str!("../data/schema-5.sql"), include_str!("../data/schema-6.sql"), include_str!("../data/schema-7.sql"), include_str!("../data/schema-8.sql"), include_str!("../data/schema-9.sql")];
 pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
 /// Marks a file as ours, so that restore can refuse unrelated SQLite files.
 pub const APPLICATION_ID: i64 = 0x5645494c;

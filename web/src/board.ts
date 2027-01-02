@@ -2,7 +2,7 @@ import { computed, reactive, watch, type Ref } from 'vue'
 import type { Column } from './components/Columns.vue'
 import { money } from './goods'
 import { locale, monthLabel, monthShort, t, yearLabel } from './i18n'
-import { sourceName, STAGES } from './store'
+import { app, sourceName, stageName } from './store'
 
 /** How each chart is drawn, remembered on this device and used for printing too. */
 export const looks = reactive({ added: 'bars', money: 'bars', sources: 'bars' })
@@ -72,11 +72,11 @@ export function useBoard(data: Ref<any>) {
   const tiles = computed(() => [
     { name: t('board.total'), value: String(data.value!.total), note: '', to: people({}) },
     { name: t('board.new'), value: String(fresh.value), note: change(fresh.value, data.value!.before.clients), to: people({ month: year.value }) },
-    { name: t('stage.won'), value: String(won.value), note: t('board.rate', { rate: percent(won.value, fresh.value) }), to: people({ month: year.value, stage: 'won' }) },
+    { name: stageName('won'), value: String(won.value), note: t('board.rate', { rate: percent(won.value, fresh.value) }), to: people({ month: year.value, stage: 'won' }) },
     { name: t('board.amount'), value: money(due.value), note: [t('board.orders_n', { n: orders.value }), t('board.paid', { amount: money(paid.value) }), change(due.value, data.value!.before.due)].filter(Boolean).join(' · '), to: bills(year.value) },
   ])
   const group = (r: any) => t('board.won_n', { n: r.won, rate: percent(r.won, r.n) })
-  const stages = computed(() => STAGES.map((s) => { const value = data.value!.stages.find((r: any) => r.stage === s)?.n ?? 0; return { key: s, label: t(`stage.${s}`), dot: `s-${s}`, value, note: percent(value, fresh.value), to: people({ month: year.value, stage: s }) } }))
+  const stages = computed(() => app.stages.map((s) => { const value = data.value!.stages.find((r: any) => r.stage === s.code)?.n ?? 0; return { key: s.code, label: stageName(s), dot: `c-${s.color}`, value, note: percent(value, fresh.value), to: people({ month: year.value, stage: s.code }), active: s.active } }).filter((x) => x.active || x.value > 0))
   const sources = computed(() => data.value!.sources.map((r: any) => ({ key: String(r.id), label: r.id ? sourceName(r) : t('board.no_source'), value: r.n, note: group(r), to: people({ month: year.value, source: String(r.id ?? 'none') }) })))
   const staff = computed(() => data.value!.staff.map((r: any) => ({ key: String(r.id), label: r.name, value: r.n, note: group(r), to: people({ month: year.value, creator: String(r.id) }) })))
   return { year, last, thisYear, years, added, yearly, earned, weddings, fresh, tiles, stages, sources, staff, plain, compact }

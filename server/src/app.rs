@@ -179,6 +179,35 @@ pub static ROUTES: &[Route] = &[
         a.db().run("DELETE FROM labels WHERE id=?", p![r.id()?])?;
         Ok(ok(()))
     }),
+    route("POST", "/api/stages", may("lists"), |a, r| {
+        let b = obj(&r.body)?;
+        let code = format!("s_{}", hex(&random::<4>()));
+        let id = a.db().insert("INSERT INTO stages (code,name,color,sort) VALUES (?,?,?,50)",
+            p![&code, required(b, "name", 20)?, one_of(b.at("color"), &COLORS, "color")?])?;
+        Ok(json!({ "id": id, "code": code }).into())
+    }),
+    route("PATCH", "/api/stages/:id", may("lists"), |a, r| {
+        let (b, db) = (obj(&r.body)?, a.db());
+        let old = db.get("SELECT * FROM stages WHERE id=?", p![r.id()?])?.ok_or_else(not_found)?;
+        let b = merged(&old, b);
+        let name = required(&b, "name", 20)?;
+        let color = one_of(b.at("color"), &COLORS, "color")?;
+        let translated = old.truthy("translated") && name == old.s("name");
+        // Core stages stay active because new clients, orders and weddings rely on them.
+        let active = ["new", "won", "lost"].contains(&old.s("code")) || b.truthy("active");
+        db.run("UPDATE stages SET name=?,color=?,translated=?,active=? WHERE id=?", p![name, color, translated, active, old.i("id")])?;
+        Ok(ok(()))
+    }),
+    route("DELETE", "/api/stages/:id", may("lists"), |a, r| {
+        let (id, db) = (r.id()?, a.db());
+        let old = db.get("SELECT * FROM stages WHERE id=? AND builtin=0", p![id])?.ok_or_else(not_found)?;
+        let n = db.number("SELECT COUNT(*) FROM customers WHERE stage=?", p![old.s("code")])?;
+        if n > 0 {
+            return Err(fail("stage_in_use").status(409).with(json!({ "n": n })));
+        }
+        db.run("DELETE FROM stages WHERE id=?", p![id])?;
+        Ok(ok(()))
+    }),
     // ---- partner shops ----
     route("POST", "/api/partners", may("partners"), |a, r| Ok(partners::save(&a.db(), r.me()?, None, &r.body)?.into())),
     route("PATCH", "/api/partners/:id", may("partners"), |a, r| Ok(partners::save(&a.db(), r.me()?, Some(r.id()?), &r.body)?.into())),
@@ -258,6 +287,12 @@ pub static ROUTES: &[Route] = &[
     route("GET", "/api/graph", may("customers.view"), |a, r| Ok(customers::graph(&a.db(), r.me()?, id_of(&r.query, "focus")?)?.into())),
     route("GET", "/api/customers", may("customers.view"), |a, r| Ok(customers::list(&a.db(), r.me()?, &r.query)?.into())),
     route("GET", "/api/customers/ids", may("customers.view"), |a, r| Ok(customers::ids(&a.db(), r.me()?, &r.query)?.into())),
+    route("GET", "/api/customers/export", may("export"), |a, r| {
+        let (s, u) = (a.db(), r.me()?);
+        let m = period(&r.query, "month")?;
+        s.audit(Some(u.id), "export", &m)?;
+        Ok(file(&format!("veilora-customers-{}.xlsx", if m.is_empty() { today() } else { m }), XLSX, excel::customer_file(&s, customers::export_filtered(&s, u, &r.query)?)?))
+    }),
     route("POST", "/api/customers/print", may("customers.view"), |a, r| Ok(customers::printout(&a.db(), r.me()?, &r.body)?.into())),
     route("GET", "/api/customers/lookup", may("customers.view"), |a, r| Ok(customers::lookup(&a.db(), r.me()?, &r.query)?.into())),
     route("POST", "/api/customers", may("customers.edit"), |a, r| Ok(customers::create(&a.db(), r.me()?, &r.body)?.into())),
@@ -484,6 +519,7 @@ fn boot(a: &App, r: &Request) -> Res<Reply> {
         b["toured"] = s.toured()?.contains(&u.id).into();
         b["sources"] = json!(s.all("SELECT * FROM sources ORDER BY sort,id", p![])?);
         b["labels"] = json!(s.all("SELECT * FROM labels ORDER BY kind,id", p![])?);
+        b["stages"] = json!(customers::stages(&s)?);
         b["partners"] = if u.may("customers.view") { partners::all(&s, u)? } else { json!([]) };
         b["users"] = if u.own_only() { json!([]) } else { json!(s.all("SELECT id,name FROM users WHERE active=1 ORDER BY name", p![])?) };
         // When each picture was last changed.

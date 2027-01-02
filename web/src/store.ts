@@ -4,13 +4,14 @@ import { errorText, loadLocale, packs, t } from './i18n'
 
 export interface Label { id: number; kind: 'category' | 'tag'; name: string; color: string }
 export interface Source { id: number; code: string | null; name: string; is_referral: number; is_partner: number; active: number }
+export interface Stage { id: number; code: string; builtin: number; translated: number; name: string; color: string; active: number; sort: number }
 export interface Partner { id: number; name: string; active: number; lead_fee?: number; staff: { id: number; name: string; active: number }[] }
 
 export const app = reactive({
   ready: false, failed: '', fresh: false, toured: true, version: '', update: '', needs_setup: false, can_setup: false,
   branding: { name: 'Veilora', color: '#c2c0bc', logo: null as string | null },
   user: null as { id: number; username: string; name: string; owner: boolean; role: string | null; role_name: string; perms: string[] } | null,
-  sources: [] as Source[], labels: [] as Label[], partners: [] as Partner[], users: [] as { id: number; name: string }[],
+  sources: [] as Source[], labels: [] as Label[], stages: [] as Stage[], partners: [] as Partner[], users: [] as { id: number; name: string }[],
   /** When the picture of each member of staff was last changed. */
   avatars: {} as Record<string, string>,
 })
@@ -37,6 +38,14 @@ export const settingsTabs = () => ['me', 'access', ...(may('lists') ? ['lists'] 
 export const firstPage = () => ['/', '/fittings', '/products', '/settings'].find(canOpen)!
 export const roleName = (r: { code?: string | null; name: string }) => (r.code ? t(`role.${r.code}`) : r.name)
 export const sourceName = (s: { code?: string | null; name: string }) => (s.code ? t(`source.${s.code}`) : s.name)
+export const stageOf = (code?: string | null) => app.stages.find((s) => s.code === code)
+export const stageName = (s: { code: string; name: string; translated?: number } | string) => {
+  const x = typeof s === 'string' ? stageOf(s) : s
+  if (!x) return typeof s === 'string' ? (STAGES.includes(s) ? t(`stage.${s}`) : s) : ''
+  return x.translated ? t(`stage.${x.code}`) : x.name
+}
+export const stageColor = (code?: string | null) => stageOf(code)?.color ?? ({ new: 'blue', following: 'amber', appointed: 'orange', visited: 'teal', won: 'green', lost: 'gray' }[code ?? ''] ?? 'gray')
+export const activeStages = (keep?: string | null) => app.stages.filter((s) => s.active || s.code === keep)
 export const label = (id: number | null) => app.labels.find((l) => l.id === id)
 export const logoUrl = () => (app.branding.logo ? `/api/branding/logo?v=${encodeURIComponent(app.branding.logo)}` : '/icon.svg')
 
@@ -47,7 +56,7 @@ export async function boot() {
     const b = await get('/api/boot')
     packs.value = b.languages
     await loadLocale()
-    Object.assign(app, { sources: [], labels: [], partners: [], users: [], avatars: {}, update: '' }, b, { ready: true, failed: '' })
+    Object.assign(app, { sources: [], labels: [], stages: [], partners: [], users: [], avatars: {}, update: '' }, b, { ready: true, failed: '' })
     applyBrand()
   } catch (e) {
     app.failed = errorText(e)

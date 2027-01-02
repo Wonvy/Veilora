@@ -2,7 +2,7 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { get, post } from '../api'
 import { date, dateTime, errorText, t } from '../i18n'
-import { app, sourceName, STAGES, useAction } from '../store'
+import { app, sourceName, stageName, useAction } from '../store'
 import Modal from './Modal.vue'
 import Picker from './Picker.vue'
 
@@ -18,7 +18,7 @@ const similar = ref<Similar[]>([])
 /** What can differ, and which stored values go together. */
 const FIELDS: Record<string, { keys?: string[]; show: (c: any) => string }> = {
   name: { show: (c) => c.name }, phone: { show: (c) => c.phone }, wechat: { show: (c) => c.wechat }, partner_name: { show: (c) => c.partner_name },
-  wedding_date: { show: (c) => date(c.wedding_date) }, stage: { show: (c) => t(`stage.${c.stage}`) },
+  wedding_date: { show: (c) => date(c.wedding_date) }, stage: { show: (c) => stageName(c.stage) },
   source_id: { keys: ['source_id', 'referrer_id', 'partner_id', 'partner_staff_id'], show: (c) => (c.source_name ? [sourceName({ code: c.source_code, name: c.source_name }), c.referrer_name, c.partner_shop, c.partner_staff_name].filter(Boolean).join(' · ') : '') },
   owner_id: { show: (c) => c.owner_name ?? '' },
 }
@@ -36,7 +36,8 @@ async function open(other: number) {
     const [x, y] = await Promise.all([get(`/api/customers/${props.id}`), get(`/api/customers/${other}`)])
     for (const k in FIELDS) pick[k] = FIELDS[k].show(x) || !FIELDS[k].show(y) ? 'a' : 'b'
     // The one who got further tells more; a lost client who came back is not lost.
-    const far = (c: any) => (c.stage === 'lost' ? -1 : STAGES.indexOf(c.stage))
+    const order = app.stages.map((s) => s.code)
+    const far = (c: any) => (c.stage === 'lost' ? -1 : order.indexOf(c.stage))
     if (far(y) > far(x)) pick.stage = 'b'
     a.value = x
     b.value = y

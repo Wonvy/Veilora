@@ -263,3 +263,33 @@ test('scheduled backup, extra copy, pruning and restore', async () => {
   assert.equal((await call('GET', '/api/backups/..%2Fveilora.db', undefined, { cookie: owner })).status, 404)
   rmSync(usb, { recursive: true, force: true })
 })
+
+test('custom stages and filtered customer excel export', async () => {
+  const created = await call('POST', '/api/stages', { name: '二访意向', color: 'pink' }, { cookie: owner })
+  assert.equal(created.status, 200, JSON.stringify(created.json))
+  const { id: stageId, code } = created.json
+  const boot = (await call('GET', '/api/boot', undefined, { cookie: owner })).json
+  assert.ok(boot.stages.some((s: any) => s.code === code && s.name === '二访意向' && s.color === 'pink'))
+
+  const cid = await add({ name: '自定义状态客人', stage: code })
+  assert.deepEqual((await call('GET', `/api/customers?stage=${encodeURIComponent(code)}`, undefined, { cookie: owner })).json.items.map((c: any) => c.name), ['自定义状态客人'])
+  assert.equal((await call('DELETE', `/api/stages/${stageId}`, undefined, { cookie: owner })).json.code, 'stage_in_use')
+
+  // Filtered Excel export returns only matching rows with the custom stage name, and is denied without export permission.
+  ann = await login('ann')
+  assert.equal((await call('GET', `/api/customers/export?stage=${encodeURIComponent(code)}`, undefined, { cookie: ann })).status, 403)
+  const exp = await call('GET', `/api/customers/export?stage=${encodeURIComponent(code)}`, undefined, { cookie: owner })
+  assert.equal(exp.status, 200)
+  const wb = new ExcelJS.Workbook()
+  await wb.xlsx.load(exp.raw)
+  const ws = wb.getWorksheet('客户')!
+  assert.equal(ws.rowCount, 2)
+  assert.equal(ws.getRow(2).getCell(1).value, '自定义状态客人')
+  assert.equal(ws.getRow(2).getCell(12).value, '二访意向')
+
+  // Moving the client off the custom stage allows deleting it; built-in stages cannot be deleted.
+  const c = (await call('GET', `/api/customers/${cid}`, undefined, { cookie: owner })).json
+  assert.equal((await call('PATCH', `/api/customers/${cid}`, { version: c.version, stage: 'won' }, { cookie: owner })).status, 200)
+  assert.equal((await call('DELETE', `/api/stages/${stageId}`, undefined, { cookie: owner })).status, 200)
+  assert.equal((await call('DELETE', '/api/stages/1', undefined, { cookie: owner })).status, 404)
+})

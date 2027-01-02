@@ -11,7 +11,7 @@ import Pie from '../components/Pie.vue'
 import Paper, { type Block } from '../components/Paper.vue'
 import { money } from '../goods'
 import { date, dateTime, errorText, t, yearLabel } from '../i18n'
-import { may, picked, sourceName } from '../store'
+import { may, picked, sourceName, stageName } from '../store'
 const route = useRoute(), router = useRouter()
 // One client's page and the dashboard say what they want; the client list leaves its choice in `picked`.
 const ids = String(route.query.ids ?? '').split(',').map(Number).filter((n) => n > 0)
@@ -102,7 +102,7 @@ const print = () => window.print()
           <section v-if="may('customers.all')"><h3>{{ t('board.staff') }}</h3><Bars v-if="figures.staff.value.length" :items="figures.staff.value" :name="t('board.staff')" /><p v-else class="none">{{ t('board.none') }}</p></section></div>
 
         <div v-else-if="kind === 'cols'" class="tr th"><span /><span>{{ t('f.name') }}</span><span>{{ t('f.phone') }}</span><span>{{ t('f.wedding_date') }}</span><span>{{ t('f.source_id') }}</span><span>{{ t('f.stage') }}</span><span>{{ t('f.owner_id') }}</span></div>
-        <div v-else-if="kind === 'row'" class="tr"><span class="num dim">{{ d.n }}</span><b>{{ d.name }}</b><span class="num">{{ d.phone }}</span><span class="num">{{ date(d.wedding_date) }}</span><span>{{ source(d) }}</span><span>{{ t(`stage.${d.stage}`) }}</span><span>{{ d.owner_name }}</span></div>
+        <div v-else-if="kind === 'row'" class="tr"><span class="num dim">{{ d.n }}</span><b>{{ d.name }}</b><span class="num">{{ d.phone }}</span><span class="num">{{ date(d.wedding_date) }}</span><span>{{ source(d) }}</span><span>{{ stageName(d.stage) }}</span><span>{{ d.owner_name }}</span></div>
         <div v-else-if="kind === 'client'" class="client"><h3>{{ d.name }}<Chips :stage="d.stage" :tags="d.tag_ids" /></h3>
           <dl><div v-for="[k, v] in facts(d)" :key="k"><dt>{{ t(k) }}</dt><dd class="num">{{ v }}</dd></div></dl></div>
         <div v-else-if="kind === 'note'" class="under" :class="{ first: d.first }"><span>{{ d.first ? t('f.notes') : '' }}</span><p>{{ d.text }}</p></div>

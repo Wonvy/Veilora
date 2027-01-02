@@ -6,7 +6,7 @@ import { date, errorText, t } from '../i18n'
 import { bare } from '../partners'
 import type { Origin } from '../origins'
 import { matchAt } from '../search'
-import { app, may, sourceName, STAGES, toast } from '../store'
+import { activeStages, app, may, sourceName, stageName, toast } from '../store'
 import DateInput from './DateInput.vue'
 import Modal from './Modal.vue'
 import OriginPick from './OriginPick.vue'
@@ -144,7 +144,7 @@ async function save(allow = false) {
           <a v-if="x.id" class="btn bare" :href="`/customers/${x.id}`" target="_blank">{{ t('similar.open') }}</a></li></ul></section>
       <div class="field"><span>{{ t('f.wedding_date') }}</span><DateInput v-model="f.wedding_date" :label="t('f.wedding_date')" /></div>
       <div class="field"><span>{{ t('f.added_on') }}</span><DateInput v-model="f.added_on" :label="t('f.added_on')" :max="today" required /></div>
-      <label class="field"><span>{{ t('f.stage') }}</span><select v-model="f.stage"><option v-for="s in STAGES" :key="s" :value="s">{{ t(`stage.${s}`) }}</option></select></label>
+      <label class="field"><span>{{ t('f.stage') }}</span><select v-model="f.stage"><option v-for="s in activeStages(f.stage)" :key="s.code" :value="s.code">{{ stageName(s) }}</option></select></label>
       <div v-if="naming" class="field"><span>{{ t('source.add') }}</span><div class="naming"><input v-model="sourceTitle" class="input" maxlength="30" :placeholder="t('source.new')" :aria-label="t('source.new')" @vue:mounted="(n: any) => n.el.focus()" @keydown.enter.prevent="addSource" @keydown.esc.stop.prevent="naming = false" />
         <button type="button" class="btn" :disabled="addingSource || !sourceTitle.trim()" @click="addSource">{{ t('add') }}</button><button type="button" class="btn bare" @click="naming = false">{{ t('cancel') }}</button></div></div>
       <label v-else class="field"><span>{{ t('f.source_id') }}</span><select :value="f.source_id" @change="pickSource"><option value="">{{ t('unset') }}</option><option v-for="s in sources" :key="s.id" :value="s.id">{{ sourceName(s) }}</option><option v-if="may('lists')" :value="NEW">＋ {{ t('source.add') }}</option></select></label>

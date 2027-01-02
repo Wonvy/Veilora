@@ -39,6 +39,15 @@ pub struct CustomerData {
     pub notes: String,
 }
 
+pub fn stages(s: &Store) -> Res<Vec<Row>> {
+    s.all("SELECT id,code,builtin,translated,name,color,active,sort FROM stages ORDER BY sort,id", p![])
+}
+pub fn valid_stage(s: &Store, v: &Value, allow: Option<&str>) -> Res<String> {
+    let code = v.as_str().map(trim).unwrap_or("");
+    let ok = !code.is_empty() && s.exists("SELECT 1 FROM stages WHERE code=? AND (active=1 OR code=?)", p![code, allow.unwrap_or("")])?;
+    if ok { Ok(code.into()) } else { Err(field("invalid_field", "stage")) }
+}
+
 pub fn can_see(u: &User, c: &Row) -> bool {
     u.may("customers.view") && (!u.own_only() || c.id("owner_id") == Some(u.id))
 }
@@ -91,7 +100,7 @@ pub fn filter(u: &User, owner: Option<i64>, q: &Row) -> Res<(String, Vec<Sql>)> 
     }
     if q.truthy("stage") {
         w.push("c.stage=?".into());
-        p.extend(p![one_of(q.at("stage"), &STAGES, "stage")?]);
+        p.extend(p![text(q, "stage", 30)?]);
     }
     for (key, col) in [("source", "source_id"), ("owner", "owner_id"), ("category", "category_id"), ("creator", "created_by"), ("partner", "partner_id"), ("partner_staff", "partner_staff_id")] {
         if q.s(key) == "none" {
@@ -249,7 +258,7 @@ pub fn parse(s: &Store, u: &User, input: &Value, old: Option<&Row>) -> Res<Custo
         wechat: text(&b, "wechat", 60)?,
         partner_name: text(&b, "partner_name", 60)?,
         wedding_date: date_of(&b, "wedding_date")?,
-        stage: one_of(&b.or("stage", "new"), &STAGES, "stage")?.into(),
+        stage: valid_stage(s, &b.or("stage", "new"), old.map(|o| o.s("stage")))?,
         source_id: id_of(&b, "source_id")?,
         referrer_id: id_of(&b, "referrer_id")?,
         partner_id: id_of(&b, "partner_id")?,
@@ -522,4 +531,19 @@ pub fn calendar(s: &Store, u: &User, from: &str, to: &str) -> Res<Vec<Row>> {
 
 pub fn export_rows(s: &Store) -> Res<Vec<Row>> {
     s.all(&format!("{SELECT} WHERE c.deleted_at IS NULL ORDER BY c.id"), p![])
+}
+
+/// Clients matching the current list filters and order, respecting who may see phone numbers.
+pub fn export_filtered(s: &Store, u: &User, q: &Row) -> Res<Vec<Row>> {
+    let (w, p) = filter(u, own(u), q)?;
+    let hide = phones_hidden(s, u)?;
+    let mut rows = s.all(&format!("{SELECT} WHERE {w} ORDER BY {}", sorting(q)), p)?;
+    if hide {
+        for c in &mut rows {
+            if !c.s("phone").is_empty() {
+                c.insert("phone".into(), mask_phone(c.s("phone")).into());
+            }
+        }
+    }
+    Ok(rows)
 }

@@ -240,7 +240,9 @@ fn import_row(s: &Store, u: &User, strategy: &str, cell: &dyn Fn(&str) -> String
     };
     check_phone(&d.phone)?;
     let stage = cell("stage").to_lowercase();
-    if let Some(i) = STAGE_NAMES.iter().position(|n| n.contains(&stage.as_str())) {
+    if let Some(r) = s.get("SELECT code FROM stages WHERE lower(name)=? OR lower(code)=?", p![&stage, &stage])? {
+        d.stage = r.s("code").into();
+    } else if let Some(i) = STAGE_NAMES.iter().position(|n| n.contains(&stage.as_str())) {
         d.stage = STAGES[i].into();
     } else if !stage.is_empty() {
         line.warnings.push(format!("unknown_stage:{}", cell("stage")));
@@ -495,6 +497,37 @@ pub fn commission_file(s: &Store, q: &Row) -> Res<Vec<u8>> {
     wb.save_to_buffer().map_err(AppError::internal)
 }
 
+/// Clients table as a single sheet, used for both filtered list export and full workbook export.
+fn customer_sheet(wb: &mut Workbook, s: &Store, rows: Vec<Row>) -> Res<()> {
+    let labels: HashMap<i64, String> = s.all("SELECT id,name FROM labels", p![])?.iter().map(|l| (l.i("id"), l.s("name").to_string())).collect();
+    let stages: HashMap<String, String> = s.all("SELECT code,name FROM stages", p![])?.iter().map(|x| (x.s("code").to_string(), x.s("name").to_string())).collect();
+    let mut columns: Vec<Column> = FIELDS.iter().map(|(k, title, _)| (*title, *k, if *k == "notes" { 40.0 } else { 16.0 })).collect();
+    columns.extend([("介绍客户数", "referral_count", 12.0), ("添加时间", "created_at", 20.0)]);
+    let rows = rows.into_iter().map(|mut c| {
+        let t = local_time(c.s("created_at"));
+        c.insert("created_at".into(), t.into());
+        for (to, from) in [("source", "source_name"), ("referrer", "referrer_name"), ("owner", "owner_name")] {
+            let v = c.at(from).clone();
+            c.insert(to.into(), v);
+        }
+        let stage = stages.get(c.s("stage")).map(String::as_str).unwrap_or(c.s("stage"));
+        let tags: Vec<&str> = c.s("tag_ids").split(',').filter_map(|t| labels.get(&t.parse().ok()?).map(String::as_str)).collect();
+        let tags = tags.join("、");
+        for (k, v) in [("stage", stage.into()), ("tags", tags.into())] {
+            c.insert(k.into(), v);
+        }
+        c
+    }).collect();
+    sheet(wb, "客户", &columns, rows)
+}
+
+/// Only the clients currently shown in the list.
+pub fn customer_file(s: &Store, rows: Vec<Row>) -> Res<Vec<u8>> {
+    let mut wb = Workbook::new();
+    customer_sheet(&mut wb, s, rows)?;
+    wb.save_to_buffer().map_err(AppError::internal)
+}
+
 pub fn workbook(s: &Store, with_fittings: bool) -> Res<Vec<u8>> {
     let mut wb = Workbook::new();
     // Replaces codes by words, cents by yuan and stored moments by local time.
@@ -512,24 +545,7 @@ pub fn workbook(s: &Store, with_fittings: bool) -> Res<Vec<u8>> {
         r
     };
 
-    let labels: HashMap<i64, String> = s.all("SELECT id,name FROM labels", p![])?.iter().map(|l| (l.i("id"), l.s("name").to_string())).collect();
-    let mut columns: Vec<Column> = FIELDS.iter().map(|(k, title, _)| (*title, *k, if *k == "notes" { 40.0 } else { 16.0 })).collect();
-    columns.extend([("介绍客户数", "referral_count", 12.0), ("添加时间", "created_at", 20.0)]);
-    let rows = customers::export_rows(s)?.into_iter().map(|c| {
-        let mut c = tidy(c, &[], &[]);
-        for (to, from) in [("source", "source_name"), ("referrer", "referrer_name"), ("owner", "owner_name")] {
-            let v = c.at(from).clone();
-            c.insert(to.into(), v);
-        }
-        let stage = STAGES.iter().position(|x| *x == c.s("stage")).map_or("", |i| STAGE_NAMES[i][0]);
-        let tags: Vec<&str> = c.s("tag_ids").split(',').filter_map(|t| labels.get(&t.parse().ok()?).map(String::as_str)).collect();
-        let tags = tags.join("、");
-        for (k, v) in [("stage", stage.into()), ("tags", tags.into())] {
-            c.insert(k.into(), v);
-        }
-        c
-    }).collect();
-    sheet(&mut wb, "客户", &columns, rows)?;
+    customer_sheet(&mut wb, s, customers::export_rows(s)?)?;
 
     let rows = s.all("SELECT c.name AS customer,c.phone,f.channel,f.content,f.next_at,u.name AS user,f.created_at FROM follow_ups f
       JOIN customers c ON c.id=f.customer_id LEFT JOIN users u ON u.id=f.user_id WHERE c.deleted_at IS NULL ORDER BY f.id", p![])?;
