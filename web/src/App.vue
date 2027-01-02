@@ -110,8 +110,8 @@ function search() {
 </template>
 <style scoped>
 .boot { min-height: 100dvh; display: grid; place-content: center; justify-items: center; gap: 14px; padding: 20px; }
-.shell { --status: 32px; --rest-of-menu: 590px; display: grid; grid-template: 1fr auto / var(--menu) minmax(0, 1fr); min-height: 100dvh; }
-[data-touch] .shell { --status: calc(46px + env(safe-area-inset-bottom)); --rest-of-menu: 762px; }
+.shell { --status: 32px; --top-h: calc(58px + var(--cap)); --rest-of-menu: 590px; display: grid; grid-template: 1fr auto / var(--menu) minmax(0, 1fr); min-height: 100dvh; }
+[data-touch] .shell { --status: calc(46px + env(safe-area-inset-bottom)); --top-h: calc(68px + var(--cap)); --rest-of-menu: 762px; }
 aside { position: sticky; top: 0; height: calc(100dvh - var(--status)); padding: 12px 0 0 12px; }
 .rail { height: 100%; padding: 14px; display: flex; flex-direction: column; gap: 18px; overflow: hidden; border: 1px solid var(--line); border-radius: var(--r-l); background: var(--surface); --hi: var(--surface); }
 /* As wide as the menu, yet never so tall that the menu itself has no room. */
@@ -148,7 +148,7 @@ aside nav a.on .ico { background: var(--surface); box-shadow: 0 0 0 1px var(--li
 /* In the program's window it stands in the title strip, beside the buttons of the window. */
 [data-framed] .themes { position: absolute; top: 4px; right: calc(var(--win) + 10px); padding: 0; background: none; }
 [data-framed] .themes button, [data-framed][data-touch] .themes button { width: 32px; height: 26px; }
-.top { position: sticky; top: 0; z-index: 5; display: flex; gap: 12px; align-items: center; padding: calc(12px + var(--cap)) 28px 10px; background: var(--bg); justify-content: space-between; }
+.top { position: sticky; top: 0; z-index: 5; display: flex; gap: 12px; align-items: center; min-height: var(--top-h); padding: calc(12px + var(--cap)) 28px 10px; background: var(--bg); justify-content: space-between; }
 .search { flex: 1; min-width: 0; max-width: 460px; display: flex; align-items: center; gap: 8px; padding: 0 11px; border-radius: var(--r); background: var(--surface); box-shadow: var(--rest); color: var(--muted); transition: background .18s, box-shadow .18s; }
 .search:focus-within { background: var(--hi); box-shadow: var(--rest), 0 0 0 1px var(--accent); }
 .search input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; min-height: 36px; color: var(--ink); }
